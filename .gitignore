@@ -56,3 +56,4 @@ logs/
 
 # Environment
 .env
+gemini_keys.local.js

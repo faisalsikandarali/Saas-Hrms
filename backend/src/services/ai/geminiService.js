@@ -32,7 +32,7 @@ async function generateGeminiContent({ prompt, systemInstruction, history = [], 
   }
 
   const apiKey = keyManager.getNextKey();
-  const model = process.env.GEMINI_MODEL || GEMINI_MODELS[0];
+  const model = keyManager.getModel() || process.env.GEMINI_MODEL || GEMINI_MODELS[2];
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
 
   // Prepare contents array with conversation history
