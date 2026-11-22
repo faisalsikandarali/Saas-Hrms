@@ -20,7 +20,6 @@ const Layout = () => {
     { name: 'Dashboard', href: '/dashboard', icon: LayoutDashboard },
     { name: 'Employees', href: '/employees', icon: Users },
     { name: 'Attendance', href: '/attendance', icon: Clock },
-    { name: 'Face Registration', href: '/face-registration', icon: UserPlus },
   ]
 
   if (!user) {

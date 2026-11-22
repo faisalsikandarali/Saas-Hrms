@@ -22,7 +22,8 @@ const authenticate = (req, res, next) => {
     // Add user info to request
     req.user = {
       userId: decoded.userId,
-      role: decoded.role
+      role: decoded.role,
+      organization: decoded.organization
     };
 
     next();
@@ -72,7 +73,27 @@ const authorize = (...allowedRoles) => {
   };
 };
 
+// Optional Authentication Middleware (extracts req.user if Bearer token present, without blocking public calls)
+const optionalAuthenticate = (req, res, next) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      const token = authHeader.substring(7);
+      const decoded = jwt.verify(token, process.env.JWT_SECRET || 'hrms_secret_key_2024');
+      req.user = {
+        userId: decoded.userId,
+        role: decoded.role,
+        organization: decoded.organization
+      };
+    }
+  } catch (err) {
+    // optional token, continue request without req.user
+  }
+  next();
+};
+
 module.exports = {
   authenticate,
-  authorize
+  authorize,
+  optionalAuthenticate
 };

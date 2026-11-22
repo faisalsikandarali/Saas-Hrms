@@ -19,9 +19,18 @@ const userSchema = new mongoose.Schema({
     required: true,
     minlength: 6
   },
+  phone: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  avatar: {
+    type: String,
+    default: null
+  },
   role: {
     type: String,
-    enum: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'],
+    enum: ['super_admin', 'sales_agent', 'company_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'],
     required: true
   },
   organization: {

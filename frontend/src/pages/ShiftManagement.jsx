@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { shiftService } from '../services/shiftService';
 import { organizationService } from '../services/organizationService';
@@ -12,11 +11,14 @@ const ShiftManagement = () => {
   const [organizations, setOrganizations] = useState([]);
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingShift, setEditingShift] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterType, setFilterType] = useState('all');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [mounted, setMounted] = useState(false);
+
   const [formData, setFormData] = useState({
     name: '',
     code: '',
@@ -57,6 +59,7 @@ const ShiftManagement = () => {
   const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    setMounted(true);
     fetchShifts();
     fetchOrganizations();
     fetchBranches();
@@ -65,12 +68,17 @@ const ShiftManagement = () => {
   const fetchShifts = async () => {
     try {
       setLoading(true);
+      setError('');
       const response = await shiftService.getAll();
-      if (response.data.success) {
-        setShifts(response.data.data.shifts || []);
+      if (response && response.data && response.data.success) {
+        setShifts(response.data.data.shifts || response.data.data || []);
+      } else {
+        setShifts(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      setError('Failed to fetch shifts');
+      console.error('Fetch shifts error:', err);
+      setError('Failed to fetch shifts: ' + (err.response?.data?.error || err.message || 'Unknown error'));
+      setShifts([]);
     } finally {
       setLoading(false);
     }
@@ -79,74 +87,80 @@ const ShiftManagement = () => {
   const fetchOrganizations = async () => {
     try {
       const response = await organizationService.getAll();
-      if (response.data.success) {
-        setOrganizations(response.data.data.organizations || []);
+      if (response && response.data && response.data.success) {
+        setOrganizations(response.data.data.organizations || response.data.data || []);
+      } else {
+        setOrganizations(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      console.error('Failed to fetch organizations');
+      console.error('Failed to fetch organizations:', err);
+      setOrganizations([]);
     }
   };
 
   const fetchBranches = async () => {
     try {
       const response = await branchService.getAll();
-      if (response.data.success) {
-        setBranches(response.data.data.branches || []);
+      if (response && response.data && response.data.success) {
+        setBranches(response.data.data.branches || response.data.data || []);
+      } else {
+        setBranches(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      console.error('Failed to fetch branches');
+      console.error('Failed to fetch branches:', err);
+      setBranches([]);
     }
   };
 
   const handleInputChange = (e) => {
-    const { name, value, type } = e.target;
+    const { name, value, type, checked } = e.target;
     
     if (type === 'number') {
       if (name.includes('.')) {
         const [parent, child] = name.split('.');
-        setFormData({
-          ...formData,
+        setFormData(prev => ({
+          ...prev,
           [parent]: {
-            ...formData[parent],
+            ...prev[parent],
             [child]: parseFloat(value) || 0
           }
-        });
+        }));
       } else {
-        setFormData({
-          ...formData,
+        setFormData(prev => ({
+          ...prev,
           [name]: parseFloat(value) || 0
-        });
+        }));
       }
     } else if (type === 'checkbox') {
       if (name.includes('.')) {
         const [parent, child] = name.split('.');
-        setFormData({
-          ...formData,
+        setFormData(prev => ({
+          ...prev,
           [parent]: {
-            ...formData[parent],
-            [child]: e.target.checked
+            ...prev[parent],
+            [child]: checked
           }
-        });
+        }));
       } else {
-        setFormData({
-          ...formData,
-          [name]: e.target.checked
-        });
+        setFormData(prev => ({
+          ...prev,
+          [name]: checked
+        }));
       }
     } else if (name.includes('.')) {
       const [parent, child] = name.split('.');
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [parent]: {
-          ...formData[parent],
+          ...prev[parent],
           [child]: value
         }
-      });
+      }));
     } else {
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [name]: value
-      });
+      }));
     }
   };
 
@@ -155,16 +169,17 @@ const ShiftManagement = () => {
       ? formData.workingDays.filter(d => d !== day)
       : [...formData.workingDays, day];
     
-    setFormData({
-      ...formData,
+    setFormData(prev => ({
+      ...prev,
       workingDays: newWorkingDays
-    });
+    }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSuccess('');
+    setSubmitting(true);
 
     try {
       if (editingShift) {
@@ -182,7 +197,9 @@ const ShiftManagement = () => {
       
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.error || 'Operation failed');
+      setError(err.response?.data?.error || 'Operation failed. Please check shift parameters.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -303,49 +320,33 @@ const ShiftManagement = () => {
   };
 
   const getOrganizationName = (orgId) => {
-    const org = organizations.find(o => o._id === orgId);
-    return org ? org.name : 'Unknown';
+    const id = typeof orgId === 'object' ? orgId?._id : orgId;
+    const org = organizations.find(o => o._id === id);
+    return org ? org.name : (typeof orgId === 'object' && orgId?.name ? orgId.name : 'Unknown Org');
   };
 
   const getBranchName = (branchId) => {
-    const branch = branches.find(b => b._id === branchId);
-    return branch ? branch.name : 'All Branches';
-  };
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'active': return '#28a745';
-      case 'inactive': return '#6c757d';
-      case 'archived': return '#dc3545';
-      default: return '#6c757d';
-    }
-  };
-
-  const getShiftTypeColor = (type) => {
-    switch (type) {
-      case 'regular': return '#4a90e2';
-      case 'night': return '#9b59b6';
-      case 'rotational': return '#f39c12';
-      case 'flexible': return '#27ae60';
-      case 'on_call': return '#e74c3c';
-      default: return '#6c757d';
-    }
+    const id = typeof branchId === 'object' ? branchId?._id : branchId;
+    const branch = branches.find(b => b._id === id);
+    return branch ? branch.name : (typeof branchId === 'object' && branchId?.name ? branchId.name : 'All Branches');
   };
 
   const getShiftTypeLabel = (type) => {
     switch (type) {
-      case 'regular': return 'Regular';
-      case 'night': return 'Night';
-      case 'rotational': return 'Rotational';
-      case 'flexible': return 'Flexible';
-      case 'on_call': return 'On Call';
-      default: return type;
+      case 'regular': return 'Regular Day Shift';
+      case 'night': return 'Night Shift';
+      case 'rotational': return 'Rotational Shift';
+      case 'flexible': return 'Flexible Schedule';
+      case 'on_call': return 'On-Call Shift';
+      default: return type || 'Standard Shift';
     }
   };
 
   const filteredShifts = shifts.filter(shift => {
-    const matchesSearch = shift.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         shift.code.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = 
+      (shift.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (shift.code || '').toLowerCase().includes(searchTerm.toLowerCase());
+
     const matchesType = filterType === 'all' || shift.shiftType === filterType;
     const matchesStatus = filterStatus === 'all' || shift.status === filterStatus;
     
@@ -359,30 +360,34 @@ const ShiftManagement = () => {
     totalEmployees: shifts.reduce((sum, s) => sum + (s.assignedEmployees?.length || 0), 0)
   };
 
+  if (!mounted) {
+    return (
+      <div className="loading">
+        <i className="fas fa-spinner fa-spin"></i>
+        Loading...
+      </div>
+    );
+  }
+
   if (user?.role !== 'super_admin' && user?.role !== 'hr_manager') {
     return (
       <div className="access-denied">
         <i className="fas fa-lock"></i>
         <h2>Access Denied</h2>
-        <p>You don't have permission to access this page.</p>
+        <p>You don't have permission to access Work Shift Management.</p>
       </div>
     );
   }
 
   return (
     <div className="shift-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
             <i className="fas fa-clock"></i>
             Shift Management
           </h1>
-          <p>Manage work shifts and schedules</p>
+          <p>Configure work shifts, operational timings, overtime policies, and attendance rules</p>
         </div>
         <button className="btn-primary" onClick={openModal}>
           <i className="fas fa-plus"></i>
@@ -444,20 +449,20 @@ const ShiftManagement = () => {
         </div>
       )}
 
-      {/* Filters */}
+      {/* Filters Bar */}
       <div className="filters-bar">
         <div className="search-box">
           <i className="fas fa-search"></i>
           <input
             type="text"
-            placeholder="Search shifts..."
+            placeholder="Search shifts by name or code..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
         </div>
         <div className="filter-group">
           <select value={filterType} onChange={(e) => setFilterType(e.target.value)}>
-            <option value="all">All Types</option>
+            <option value="all">All Shift Types</option>
             <option value="regular">Regular</option>
             <option value="night">Night</option>
             <option value="rotational">Rotational</option>
@@ -476,15 +481,25 @@ const ShiftManagement = () => {
       {loading ? (
         <div className="loading">
           <i className="fas fa-spinner fa-spin"></i>
-          Loading shifts...
+          Loading work shifts...
+        </div>
+      ) : error && shifts.length === 0 ? (
+        <div className="error-state">
+          <i className="fas fa-exclamation-triangle"></i>
+          <h3>Failed to Load Shifts</h3>
+          <p>{error}</p>
+          <button className="btn-primary" onClick={fetchShifts}>
+            <i className="fas fa-redo"></i>
+            Retry Loading
+          </button>
         </div>
       ) : (
         <div className="shifts-grid">
           {filteredShifts.length === 0 ? (
             <div className="empty-state">
               <i className="fas fa-clock"></i>
-              <h3>No Shifts Found</h3>
-              <p>Create your first shift to get started</p>
+              <h3>No Work Shifts Found</h3>
+              <p>Create your first work shift to define employee schedules and overtime rules.</p>
               <button className="btn-primary" onClick={openModal}>
                 <i className="fas fa-plus"></i>
                 Create Shift
@@ -494,7 +509,7 @@ const ShiftManagement = () => {
             filteredShifts.map((shift) => (
               <div key={shift._id} className="shift-card">
                 <div className="card-header">
-                  <div className="shift-icon" style={{ backgroundColor: `${getShiftTypeColor(shift.shiftType)}20` }}>
+                  <div className={`shift-icon type-${shift.shiftType || 'regular'}`}>
                     <i className="fas fa-clock"></i>
                   </div>
                   <div className="shift-info">
@@ -502,10 +517,8 @@ const ShiftManagement = () => {
                     <span className="shift-code">{shift.code}</span>
                   </div>
                   <div className="shift-status">
-                    <span 
-                      className="status-badge" 
-                      style={{ backgroundColor: `${getStatusColor(shift.status)}20`, color: getStatusColor(shift.status) }}
-                    >
+                    <span className={`status-badge ${shift.status}`}>
+                      <i className={`fas ${shift.status === 'active' ? 'fa-check-circle' : 'fa-pause-circle'}`}></i>
                       {shift.status}
                     </span>
                   </div>
@@ -514,49 +527,46 @@ const ShiftManagement = () => {
                 <div className="card-body">
                   <div className="info-row">
                     <i className="fas fa-building"></i>
-                    <span>{getOrganizationName(shift.organization)}</span>
+                    <span><strong>Org:</strong> {getOrganizationName(shift.organization)}</span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-code-branch"></i>
-                    <span>{getBranchName(shift.branch)}</span>
+                    <span><strong>Branch:</strong> {getBranchName(shift.branch)}</span>
                   </div>
+                  
+                  {/* Digital Clock Time Box */}
                   <div className="time-display">
                     <div className="time-start">
-                      <i className="fas fa-play"></i>
+                      <i className="fas fa-sun"></i>
                       <span>{shift.startTime}</span>
                     </div>
                     <div className="time-arrow">
                       <i className="fas fa-arrow-right"></i>
                     </div>
                     <div className="time-end">
-                      <i className="fas fa-stop"></i>
+                      <i className="fas fa-moon"></i>
                       <span>{shift.endTime}</span>
                     </div>
                   </div>
+
                   <div className="info-row">
                     <i className="fas fa-hourglass-half"></i>
-                    <span>{shift.workingHours} hours</span>
+                    <span><strong>Duration:</strong> {shift.workingHours} Hours per shift</span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-layer-group"></i>
-                    <span style={{ color: getShiftTypeColor(shift.shiftType) }}>
+                    <span className={`type-pill type-${shift.shiftType || 'regular'}`}>
                       {getShiftTypeLabel(shift.shiftType)}
                     </span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-calendar-week"></i>
-                    <span>{shift.workingDays?.length || 0} working days</span>
+                    <span>{shift.workingDays?.length || 0} Working Days / week</span>
                   </div>
                   {shift.overtimeRules?.enabled && (
                     <div className="info-row">
-                      <i className="fas fa-exclamation-circle"></i>
-                      <span>Overtime after {shift.overtimeRules.afterHours}h</span>
-                    </div>
-                  )}
-                  {shift.location && (
-                    <div className="info-row">
-                      <i className="fas fa-map-marker-alt"></i>
-                      <span>{shift.location}</span>
+                      <i className="fas fa-history"></i>
+                      <span>Overtime after {shift.overtimeRules.afterHours} hrs ({shift.overtimeRules.rate}x rate)</span>
                     </div>
                   )}
                   {shift.description && (
@@ -568,14 +578,18 @@ const ShiftManagement = () => {
                 </div>
 
                 <div className="card-footer">
-                  <button className="btn-icon" onClick={() => handleEdit(shift)} title="Edit">
+                  <button className="btn-icon" onClick={() => handleEdit(shift)} title="Edit Shift">
                     <i className="fas fa-edit"></i>
                   </button>
-                  <button className="btn-icon" onClick={() => handleToggleStatus(shift._id)} title="Toggle Status">
-                    <i className="fas fa-power-off"></i>
+                  <button 
+                    className={`btn-icon ${shift.status === 'active' ? 'btn-warning' : 'btn-success'}`}
+                    onClick={() => handleToggleStatus(shift._id)} 
+                    title="Toggle Status"
+                  >
+                    <i className={`fas ${shift.status === 'active' ? 'fa-pause' : 'fa-play'}`}></i>
                   </button>
                   {user?.role === 'super_admin' && (
-                    <button className="btn-icon btn-danger" onClick={() => handleDelete(shift._id)} title="Delete">
+                    <button className="btn-icon btn-danger" onClick={() => handleDelete(shift._id)} title="Delete Shift">
                       <i className="fas fa-trash"></i>
                     </button>
                   )}
@@ -586,12 +600,15 @@ const ShiftManagement = () => {
         </div>
       )}
 
-      {/* Modal */}
+      {/* Glassmorphism Backdrop Blur Modal */}
       {showModal && (
         <div className="modal-overlay" onClick={closeModal}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>{editingShift ? 'Edit Shift' : 'Create Shift'}</h2>
+              <div className="header-title">
+                <i className={`fas ${editingShift ? 'fa-edit' : 'fa-plus-circle'}`}></i>
+                <h2>{editingShift ? 'Edit Work Shift' : 'Create Work Shift'}</h2>
+              </div>
               <button className="btn-close" onClick={closeModal}>
                 <i className="fas fa-times"></i>
               </button>
@@ -599,7 +616,10 @@ const ShiftManagement = () => {
 
             <form onSubmit={handleSubmit} className="modal-body">
               <div className="form-section">
-                <h3>Basic Information</h3>
+                <div className="section-title">
+                  <i className="fas fa-info-circle"></i>
+                  <span>Basic Shift Information</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
                     <label>Shift Name *</label>
@@ -609,6 +629,7 @@ const ShiftManagement = () => {
                       value={formData.name}
                       onChange={handleInputChange}
                       required
+                      placeholder="e.g. Morning General Shift"
                     />
                   </div>
                   <div className="form-group">
@@ -619,11 +640,12 @@ const ShiftManagement = () => {
                       value={formData.code}
                       onChange={handleInputChange}
                       required
-                      placeholder="e.g., SHFT001"
+                      placeholder="e.g. SHFT001"
                       style={{ textTransform: 'uppercase' }}
                     />
                   </div>
                 </div>
+
                 <div className="form-row">
                   <div className="form-group">
                     <label>Organization *</label>
@@ -638,21 +660,22 @@ const ShiftManagement = () => {
                     <label>Branch</label>
                     <select name="branch" value={formData.branch} onChange={handleInputChange}>
                       <option value="">All Branches</option>
-                      {branches.filter(b => !formData.organization || b.organization === formData.organization).map(branch => (
+                      {branches.filter(b => !formData.organization || b.organization === formData.organization || b.organization?._id === formData.organization).map(branch => (
                         <option key={branch._id} value={branch._id}>{branch.name}</option>
                       ))}
                     </select>
                   </div>
                 </div>
+
                 <div className="form-row">
                   <div className="form-group">
                     <label>Shift Type *</label>
                     <select name="shiftType" value={formData.shiftType} onChange={handleInputChange} required>
-                      <option value="regular">Regular</option>
-                      <option value="night">Night</option>
-                      <option value="rotational">Rotational</option>
-                      <option value="flexible">Flexible</option>
-                      <option value="on_call">On Call</option>
+                      <option value="regular">Regular Day Shift</option>
+                      <option value="night">Night Shift</option>
+                      <option value="rotational">Rotational Shift</option>
+                      <option value="flexible">Flexible Schedule</option>
+                      <option value="on_call">On Call Shift</option>
                     </select>
                   </div>
                   <div className="form-group">
@@ -664,20 +687,24 @@ const ShiftManagement = () => {
                     </select>
                   </div>
                 </div>
+
                 <div className="form-group">
                   <label>Description</label>
                   <textarea
                     name="description"
                     value={formData.description}
                     onChange={handleInputChange}
-                    rows="3"
-                    placeholder="Brief description of the shift"
+                    rows="2"
+                    placeholder="Brief description of shift requirements"
                   />
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Timing</h3>
+                <div className="section-title">
+                  <i className="fas fa-clock"></i>
+                  <span>Timing & Hours Configuration</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
                     <label>Start Time *</label>
@@ -700,9 +727,10 @@ const ShiftManagement = () => {
                     />
                   </div>
                 </div>
+
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Working Hours *</label>
+                    <label>Working Hours per day *</label>
                     <input
                       type="number"
                       name="workingHours"
@@ -714,7 +742,7 @@ const ShiftManagement = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label>Grace Period (minutes)</label>
+                    <label>Grace Period (Minutes)</label>
                     <input
                       type="number"
                       name="gracePeriod"
@@ -722,226 +750,116 @@ const ShiftManagement = () => {
                       onChange={handleInputChange}
                       min="0"
                       max="60"
+                      placeholder="15"
                     />
                   </div>
                 </div>
+
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Break Duration (minutes)</label>
+                    <label>Break Duration (Minutes)</label>
                     <input
                       type="number"
                       name="breakDuration"
                       value={formData.breakDuration}
                       onChange={handleInputChange}
                       min="0"
+                      placeholder="60"
                     />
                   </div>
                   <div className="form-group">
-                    <label>Location</label>
+                    <label>Work Location</label>
                     <input
                       type="text"
                       name="location"
                       value={formData.location}
                       onChange={handleInputChange}
-                      placeholder="e.g., Main Office"
-                    />
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Break Start Time</label>
-                    <input
-                      type="time"
-                      name="breakStart"
-                      value={formData.breakStart}
-                      onChange={handleInputChange}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Break End Time</label>
-                    <input
-                      type="time"
-                      name="breakEnd"
-                      value={formData.breakEnd}
-                      onChange={handleInputChange}
+                      placeholder="e.g. Main Office / Remote"
                     />
                   </div>
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Working Days</h3>
+                <div className="section-title">
+                  <i className="fas fa-calendar-week"></i>
+                  <span>Working Days Selection</span>
+                </div>
                 <div className="working-days">
                   {['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'].map(day => (
-                    <label key={day} className="day-checkbox">
+                    <label key={day} className={`day-checkbox ${formData.workingDays.includes(day) ? 'selected' : ''}`}>
                       <input
                         type="checkbox"
                         checked={formData.workingDays.includes(day)}
                         onChange={() => handleWorkingDaysChange(day)}
                       />
-                      <span>{day.charAt(0).toUpperCase() + day.slice(1)}</span>
+                      <span>{day.substring(0, 3).toUpperCase()}</span>
                     </label>
                   ))}
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Overtime Rules</h3>
+                <div className="section-title">
+                  <i className="fas fa-history"></i>
+                  <span>Overtime & Threshold Rules</span>
+                </div>
                 <div className="form-group checkbox-group">
-                  <label>
+                  <label className="checkbox-label">
                     <input
                       type="checkbox"
                       name="overtimeRules.enabled"
                       checked={formData.overtimeRules.enabled}
                       onChange={handleInputChange}
                     />
-                    Enable Overtime
+                    <span>Enable Overtime Calculation for this shift</span>
                   </label>
                 </div>
+
                 {formData.overtimeRules.enabled && (
-                  <>
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label>Overtime After (hours)</label>
-                        <input
-                          type="number"
-                          name="overtimeRules.afterHours"
-                          value={formData.overtimeRules.afterHours}
-                          onChange={handleInputChange}
-                          min="1"
-                          max="12"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Overtime Rate</label>
-                        <input
-                          type="number"
-                          name="overtimeRules.rate"
-                          value={formData.overtimeRules.rate}
-                          onChange={handleInputChange}
-                          min="1"
-                          max="3"
-                          step="0.1"
-                        />
-                      </div>
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label>Overtime After (Hours)</label>
+                      <input
+                        type="number"
+                        name="overtimeRules.afterHours"
+                        value={formData.overtimeRules.afterHours}
+                        onChange={handleInputChange}
+                        min="1"
+                        max="24"
+                      />
                     </div>
-                    <div className="form-row">
-                      <div className="form-group">
-                        <label>Max Daily Overtime (hours)</label>
-                        <input
-                          type="number"
-                          name="overtimeRules.maxDailyOvertime"
-                          value={formData.overtimeRules.maxDailyOvertime}
-                          onChange={handleInputChange}
-                          min="0"
-                          max="8"
-                        />
-                      </div>
-                      <div className="form-group">
-                        <label>Max Weekly Overtime (hours)</label>
-                        <input
-                          type="number"
-                          name="overtimeRules.maxWeeklyOvertime"
-                          value={formData.overtimeRules.maxWeeklyOvertime}
-                          onChange={handleInputChange}
-                          min="0"
-                          max="48"
-                        />
-                      </div>
+                    <div className="form-group">
+                      <label>Overtime Rate Multiplier (e.g. 1.5x)</label>
+                      <input
+                        type="number"
+                        step="0.1"
+                        name="overtimeRules.rate"
+                        value={formData.overtimeRules.rate}
+                        onChange={handleInputChange}
+                        min="1"
+                      />
                     </div>
-                  </>
+                  </div>
                 )}
               </div>
 
-              <div className="form-section">
-                <h3>Attendance Rules</h3>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Late Arrival Threshold (minutes)</label>
-                    <input
-                      type="number"
-                      name="attendanceRules.lateArrivalThreshold"
-                      value={formData.attendanceRules.lateArrivalThreshold}
-                      onChange={handleInputChange}
-                      min="0"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Early Departure Threshold (minutes)</label>
-                    <input
-                      type="number"
-                      name="attendanceRules.earlyDepartureThreshold"
-                      value={formData.attendanceRules.earlyDepartureThreshold}
-                      onChange={handleInputChange}
-                      min="0"
-                    />
-                  </div>
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Half Day Threshold (minutes)</label>
-                    <input
-                      type="number"
-                      name="attendanceRules.halfDayThreshold"
-                      value={formData.attendanceRules.halfDayThreshold}
-                      onChange={handleInputChange}
-                      min="0"
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Absent Threshold (minutes)</label>
-                    <input
-                      type="number"
-                      name="attendanceRules.absentThreshold"
-                      value={formData.attendanceRules.absentThreshold}
-                      onChange={handleInputChange}
-                      min="0"
-                    />
-                  </div>
-                </div>
-                <div className="form-group checkbox-group">
-                  <label>
-                    <input
-                      type="checkbox"
-                      name="attendanceRules.markHalfDayOnLateArrival"
-                      checked={formData.attendanceRules.markHalfDayOnLateArrival}
-                      onChange={handleInputChange}
-                    />
-                    Mark Half Day on Late Arrival
-                  </label>
-                </div>
-                <div className="form-group checkbox-group">
-                  <label>
-                    <input
-                      type="checkbox"
-                      name="attendanceRules.markHalfDayOnEarlyDeparture"
-                      checked={formData.attendanceRules.markHalfDayOnEarlyDeparture}
-                      onChange={handleInputChange}
-                    />
-                    Mark Half Day on Early Departure
-                  </label>
-                </div>
-              </div>
-
-              <div className="form-section">
-                <h3>Holiday Override</h3>
-                <div className="form-group">
-                  <select name="holidayOverride" value={formData.holidayOverride} onChange={handleInputChange}>
-                    <option value="regular">Regular</option>
-                    <option value="double_pay">Double Pay</option>
-                    <option value="triple_pay">Triple Pay</option>
-                    <option value="off">Off</option>
-                  </select>
-                </div>
-              </div>
-
               <div className="modal-footer">
-                <button type="button" className="btn-secondary" onClick={closeModal}>
+                <button type="button" className="btn-secondary" onClick={closeModal} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
-                  <i className="fas fa-save"></i>
-                  {editingShift ? 'Update' : 'Create'} Shift
+                <button type="submit" className="btn-primary" disabled={submitting}>
+                  {submitting ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin"></i>
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-save"></i>
+                      {editingShift ? 'Update Shift' : 'Create Shift'}
+                    </>
+                  )}
                 </button>
               </div>
             </form>

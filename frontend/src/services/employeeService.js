@@ -17,7 +17,10 @@ export const employeeService = {
   delete: (id) => nodeApi.delete(`/api/employees/${id}`),
   
   // Toggle employee status
-  toggleStatus: (id, status) => nodeApi.patch(`/api/employees/${id}/status`, { status }),
+  toggleStatus: (id, status) => {
+    const payload = typeof status === 'object' && status !== null ? status : { status };
+    return nodeApi.patch(`/api/employees/${id}/status`, payload);
+  },
   
   // Add skill
   addSkill: (id, skill) => nodeApi.post(`/api/employees/${id}/skills`, { skill }),

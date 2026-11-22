@@ -6,7 +6,31 @@ const organizationSchema = new mongoose.Schema({
     required: true,
     trim: true
   },
+  code: {
+    type: String,
+    required: true,
+    unique: true,
+    uppercase: true,
+    trim: true
+  },
+  legalName: {
+    type: String,
+    default: null
+  },
   logo: {
+    type: String,
+    default: null
+  },
+  industry: {
+    type: String,
+    default: null
+  },
+  size: {
+    type: String,
+    enum: ['1-10', '11-50', '51-200', '201-500', '500+', 'startup', 'small', 'medium', 'large', 'enterprise'],
+    default: null
+  },
+  description: {
     type: String,
     default: null
   },
@@ -20,6 +44,10 @@ const organizationSchema = new mongoose.Schema({
     phone: {
       type: String,
       required: true
+    },
+    alternateEmail: {
+      type: String,
+      default: null
     },
     website: {
       type: String,
@@ -46,6 +74,20 @@ const organizationSchema = new mongoose.Schema({
     zipCode: {
       type: String,
       required: true
+    }
+  },
+  socialMedia: {
+    linkedin: {
+      type: String,
+      default: null
+    },
+    twitter: {
+      type: String,
+      default: null
+    },
+    facebook: {
+      type: String,
+      default: null
     }
   },
   status: {
@@ -85,6 +127,11 @@ const organizationSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   }
+});
+
+// Virtual for isActive based on status
+organizationSchema.virtual('isActive').get(function() {
+  return this.status === 'active';
 });
 
 // Update the updatedAt timestamp before saving

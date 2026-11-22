@@ -24,7 +24,7 @@ const createGoal = async (req, res) => {
       await NotificationService.notifyGoalAssigned(goal._id, goal.employee);
     }
 
-    await goal.populate('employee', 'fullName email');
+    await goal.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await goal.populate('assignedBy', 'fullName email');
     await goal.populate('organization', 'name');
 
@@ -55,7 +55,7 @@ const getGoals = async (req, res) => {
     if (priority) query.priority = priority;
 
     const goals = await Goal.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('assignedBy', 'fullName email')
       .populate('reviewer', 'fullName email')
       .populate('organization', 'name')
@@ -172,7 +172,7 @@ const createKPI = async (req, res) => {
     const kpi = new KPI(kpiData);
     await kpi.save();
 
-    await kpi.populate('employee', 'fullName email');
+    await kpi.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await kpi.populate('department', 'name');
     await kpi.populate('team', 'name');
     await kpi.populate('organization', 'name');
@@ -207,7 +207,7 @@ const getKPIs = async (req, res) => {
     if (period) query.period = period;
 
     const kpis = await KPI.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('department', 'name')
       .populate('team', 'name')
       .populate('organization', 'name')
@@ -297,7 +297,7 @@ const createPerformanceReview = async (req, res) => {
       await NotificationService.notifyPerformanceReview(review._id, review.employee, review.reviewer);
     }
 
-    await review.populate('employee', 'fullName email');
+    await review.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await review.populate('reviewer', 'fullName email');
     await review.populate('organization', 'name');
 
@@ -329,7 +329,7 @@ const getPerformanceReviews = async (req, res) => {
     if (periodType) query['reviewPeriod.type'] = periodType;
 
     const reviews = await PerformanceReview.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('reviewer', 'fullName email')
       .populate('organization', 'name')
       .populate('department', 'name')
@@ -441,7 +441,7 @@ const createFeedback = async (req, res) => {
     const feedback = new Feedback(feedbackData);
     await feedback.save();
 
-    await feedback.populate('employee', 'fullName email');
+    await feedback.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await feedback.populate('feedbackProvider', 'fullName email');
     await feedback.populate('performanceReview');
     await feedback.populate('organization', 'name');
@@ -473,7 +473,7 @@ const getFeedback = async (req, res) => {
     if (status) query.status = status;
 
     const feedbackRecords = await Feedback.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('feedbackProvider', 'fullName email')
       .populate('performanceReview')
       .sort({ createdAt: -1 })
@@ -580,7 +580,7 @@ const createPIP = async (req, res) => {
     const pip = new PIP(pipData);
     await pip.save();
 
-    await pip.populate('employee', 'fullName email');
+    await pip.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await pip.populate('manager', 'fullName email');
     await pip.populate('performanceReview');
     await pip.populate('organization', 'name');
@@ -612,7 +612,7 @@ const getPIPs = async (req, res) => {
     if (status) query.status = status;
 
     const pips = await PIP.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('manager', 'fullName email')
       .populate('performanceReview')
       .populate('organization', 'name')

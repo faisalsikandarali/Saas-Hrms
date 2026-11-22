@@ -12,7 +12,15 @@ export const AuthProvider = ({ children }) => {
     const userData = localStorage.getItem('user')
     if (token && userData) {
       try {
-        setUser(JSON.parse(userData))
+        const parsed = JSON.parse(userData);
+        setUser(parsed);
+        // Refresh from backend to ensure employeeId and latest profile are always up-to-date
+        authService.getCurrentUser().then(res => {
+          if (res.data?.success && res.data.data?.user) {
+            setUser(res.data.data.user);
+            localStorage.setItem('user', JSON.stringify(res.data.data.user));
+          }
+        }).catch(() => {});
       } catch (error) {
         console.error('Error parsing user data:', error)
         localStorage.removeItem('user')
@@ -67,6 +75,12 @@ export const AuthProvider = ({ children }) => {
     }
   }
 
+  const updateUser = (updatedUserData) => {
+    const merged = { ...user, ...updatedUserData };
+    localStorage.setItem('user', JSON.stringify(merged));
+    setUser(merged);
+  };
+
   const logout = () => {
     localStorage.removeItem('token')
     localStorage.removeItem('user')
@@ -82,7 +96,7 @@ export const AuthProvider = ({ children }) => {
   }
 
   return (
-    <AuthContext.Provider value={{ user, login, register, logout, loading, hasRole }}>
+    <AuthContext.Provider value={{ user, login, register, logout, loading, hasRole, updateUser }}>
       {children}
     </AuthContext.Provider>
   )

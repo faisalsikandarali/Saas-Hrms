@@ -3,21 +3,75 @@ const LeaveBalance = require('../models/LeaveBalance');
 const Leave = require('../models/Leave');
 const Attendance = require('../models/Attendance');
 const Employee = require('../models/Employee');
+const Organization = require('../models/Organization');
 const NotificationService = require('../services/notificationService');
+
+// Multi-tenant Helper
+const getTenantOrg = (req) => {
+  if (req.user?.role === 'super_admin') return null;
+  return req.user?.organization || null;
+};
 
 // ============ Leave Type Management ============
 
 // Create Leave Type
 const createLeaveType = async (req, res) => {
   try {
-    const leaveTypeData = {
-      ...req.body,
-      createdBy: req.user.userId
+    const tenantOrg = getTenantOrg(req);
+    let organization = tenantOrg || req.body.organization || req.body.organizationId || req.user?.organization;
+
+    if (!organization && req.user?.role === 'super_admin') {
+      const firstOrg = await Organization.findOne({ status: 'active' });
+      if (firstOrg) organization = firstOrg._id;
+    }
+
+    if (!organization) {
+      return res.status(400).json({
+        success: false,
+        error: 'Organization is required for leave type'
+      });
+    }
+
+    const name = req.body.name?.trim();
+    if (!name) {
+      return res.status(400).json({
+        success: false,
+        error: 'Leave type name is required'
+      });
+    }
+
+    let code = (req.body.code || name.replace(/[^a-zA-Z0-9]/g, '_')).toUpperCase().trim();
+    const existing = await LeaveType.findOne({ code, organization });
+    if (existing) {
+      code = `${code}_${Math.floor(100 + Math.random() * 900)}`;
+    }
+
+    const annualLimit = Number(req.body.annualLimit ?? req.body.daysPerYear ?? 14);
+    const isPaid = req.body.isPaid !== undefined ? Boolean(req.body.isPaid) : (req.body.paid !== undefined ? Boolean(req.body.paid) : true);
+    const requiresApproval = req.body.requiresApproval !== undefined ? Boolean(req.body.requiresApproval) : true;
+    const approvalLevels = Number(req.body.approvalLevels || (requiresApproval ? 1 : 0));
+
+    const carryForwardData = {
+      enabled: Boolean(req.body.carryForward?.enabled ?? req.body.carryForward ?? false),
+      maxDays: Number(req.body.carryForward?.maxDays ?? req.body.maxCarryForwardDays ?? 0),
+      expiryMonths: Number(req.body.carryForward?.expiryMonths ?? 12)
     };
 
-    const leaveType = new LeaveType(leaveTypeData);
-    await leaveType.save();
+    const leaveType = new LeaveType({
+      name,
+      code,
+      description: req.body.description || null,
+      organization,
+      annualLimit,
+      isPaid,
+      carryForward: carryForwardData,
+      requiresApproval,
+      approvalLevels: Math.max(1, approvalLevels),
+      status: req.body.status || 'active',
+      createdBy: req.user.userId
+    });
 
+    await leaveType.save();
     await leaveType.populate('organization', 'name');
 
     res.status(201).json({
@@ -38,17 +92,23 @@ const createLeaveType = async (req, res) => {
 // Get All Leave Types
 const getAllLeaveTypes = async (req, res) => {
   try {
-    const { organization, status, page = 1, limit = 10 } = req.query;
+    const tenantOrg = getTenantOrg(req);
+    const { organization, status, page = 1, limit = 50 } = req.query;
     
     const query = {};
-    if (organization) query.organization = organization;
+    if (tenantOrg) {
+      query.organization = tenantOrg;
+    } else if (organization) {
+      query.organization = organization;
+    }
+
     if (status) query.status = status;
 
     const leaveTypes = await LeaveType.find(query)
       .populate('organization', 'name')
       .sort({ createdAt: -1 })
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+      .limit(parseInt(limit))
+      .skip((parseInt(page) - 1) * parseInt(limit));
 
     const total = await LeaveType.countDocuments(query);
 
@@ -77,9 +137,21 @@ const getAllLeaveTypes = async (req, res) => {
 // Update Leave Type
 const updateLeaveType = async (req, res) => {
   try {
-    const leaveType = await LeaveType.findByIdAndUpdate(
-      req.params.id,
-      { ...req.body, updatedAt: Date.now() },
+    const tenantOrg = getTenantOrg(req);
+    const query = { _id: req.params.id };
+    if (tenantOrg) query.organization = tenantOrg;
+
+    const updateData = { ...req.body, updatedAt: Date.now() };
+    if (req.body.daysPerYear !== undefined && req.body.annualLimit === undefined) {
+      updateData.annualLimit = Number(req.body.daysPerYear);
+    }
+    if (req.body.paid !== undefined && req.body.isPaid === undefined) {
+      updateData.isPaid = Boolean(req.body.paid);
+    }
+
+    const leaveType = await LeaveType.findOneAndUpdate(
+      query,
+      updateData,
       { new: true, runValidators: true }
     );
 
@@ -110,7 +182,11 @@ const updateLeaveType = async (req, res) => {
 // Delete Leave Type
 const deleteLeaveType = async (req, res) => {
   try {
-    const leaveType = await LeaveType.findByIdAndDelete(req.params.id);
+    const tenantOrg = getTenantOrg(req);
+    const query = { _id: req.params.id };
+    if (tenantOrg) query.organization = tenantOrg;
+
+    const leaveType = await LeaveType.findOneAndDelete(query);
 
     if (!leaveType) {
       return res.status(404).json({
@@ -138,11 +214,12 @@ const deleteLeaveType = async (req, res) => {
 // Initialize Leave Balance for Employee
 const initializeLeaveBalance = async (req, res) => {
   try {
-    const { employeeId, leaveTypeId, allocated, year } = req.body;
+    const employeeId = req.body.employeeId || req.body.employee;
+    const leaveTypeId = req.body.leaveTypeId || req.body.leaveType;
+    const { allocated, year } = req.body;
 
     const currentYear = year || new Date().getFullYear();
 
-    // Check if balance already exists
     const existingBalance = await LeaveBalance.findOne({
       employee: employeeId,
       leaveType: leaveTypeId,
@@ -156,18 +233,23 @@ const initializeLeaveBalance = async (req, res) => {
       });
     }
 
+    const emp = await Employee.findById(employeeId);
+    if (!emp) {
+      return res.status(404).json({ success: false, error: 'Employee not found' });
+    }
+
     const leaveBalance = new LeaveBalance({
       employee: employeeId,
-      organization: req.body.organizationId,
+      organization: emp.organization,
       leaveType: leaveTypeId,
-      allocated: allocated || 0,
+      allocated: allocated || 14,
       year: currentYear,
       createdBy: req.user.userId
     });
 
     await leaveBalance.save();
 
-    await leaveBalance.populate('employee', 'fullName email');
+    await leaveBalance.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await leaveBalance.populate('leaveType', 'name code');
     await leaveBalance.populate('organization', 'name');
 
@@ -189,15 +271,26 @@ const initializeLeaveBalance = async (req, res) => {
 // Get Leave Balance
 const getLeaveBalance = async (req, res) => {
   try {
-    const { employeeId, year } = req.query;
-    const currentYear = year || new Date().getFullYear();
-
+    const tenantOrg = getTenantOrg(req);
+    const currentYear = parseInt(req.query.year) || new Date().getFullYear();
     const query = { year: currentYear };
-    if (employeeId) query.employee = employeeId;
+
+    if (tenantOrg) {
+      query.organization = tenantOrg;
+    }
+
+    if (req.user?.role === 'employee') {
+      const myEmp = await Employee.findOne({ user: req.user.userId });
+      if (myEmp) {
+        query.employee = myEmp._id;
+      }
+    } else if (req.query.employeeId || req.query.employee) {
+      query.employee = req.query.employeeId || req.query.employee;
+    }
 
     const leaveBalances = await LeaveBalance.find(query)
-      .populate('employee', 'fullName email')
-      .populate('leaveType', 'name code isPaid')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
+      .populate('leaveType', 'name code isPaid annualLimit')
       .populate('organization', 'name')
       .sort({ 'leaveType.name': 1 });
 
@@ -233,7 +326,6 @@ const updateLeaveBalance = async (req, res) => {
     leaveBalance.notes = notes;
     leaveBalance.updatedBy = req.user.userId;
 
-    // Add to history
     leaveBalance.balanceHistory.push({
       action: 'adjusted',
       days: allocated - previousBalance,
@@ -245,7 +337,7 @@ const updateLeaveBalance = async (req, res) => {
 
     await leaveBalance.save();
 
-    await leaveBalance.populate('employee', 'fullName email');
+    await leaveBalance.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await leaveBalance.populate('leaveType', 'name code');
 
     res.status(200).json({
@@ -268,12 +360,42 @@ const updateLeaveBalance = async (req, res) => {
 // Create Leave Request
 const createLeaveRequest = async (req, res) => {
   try {
-    const { employeeId, leaveTypeId, startDate, endDate, reason, notes, emergencyContact, handover, documents } = req.body;
+    let employeeId = req.body.employeeId || req.body.employee;
+    const leaveTypeId = req.body.leaveTypeId || req.body.leaveType;
+    const { startDate, endDate, reason, notes, emergencyContact, handover, documents } = req.body;
+
+    if (!startDate || !endDate) {
+      return res.status(400).json({
+        success: false,
+        error: 'Start date and end date are required'
+      });
+    }
+
+    // Resolve employee if requested by logged-in employee
+    if (!employeeId && req.user?.role === 'employee') {
+      const myEmp = await Employee.findOne({ user: req.user.userId });
+      if (myEmp) employeeId = myEmp._id;
+    }
+
+    if (!employeeId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Employee is required'
+      });
+    }
+
+    if (!leaveTypeId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Leave type is required'
+      });
+    }
 
     // Calculate total days
     const start = new Date(startDate);
     const end = new Date(endDate);
-    const totalDays = Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1;
+    const calcDays = Math.max(1, Math.ceil((end - start) / (1000 * 60 * 60 * 24)) + 1);
+    const totalDays = Number(req.body.totalDays) || calcDays;
 
     // Get leave type
     const leaveType = await LeaveType.findById(leaveTypeId);
@@ -281,29 +403,6 @@ const createLeaveRequest = async (req, res) => {
       return res.status(404).json({
         success: false,
         error: 'Leave type not found'
-      });
-    }
-
-    // Check leave balance
-    const currentYear = new Date().getFullYear();
-    const leaveBalance = await LeaveBalance.findOne({
-      employee: employeeId,
-      leaveType: leaveTypeId,
-      year: currentYear
-    });
-
-    if (!leaveBalance) {
-      return res.status(400).json({
-        success: false,
-        error: 'Leave balance not found for this employee'
-      });
-    }
-
-    const availableBalance = leaveBalance.allocated + leaveBalance.carriedForward - leaveBalance.used;
-    if (totalDays > availableBalance) {
-      return res.status(400).json({
-        success: false,
-        error: `Insufficient leave balance. Available: ${availableBalance}, Requested: ${totalDays}`
       });
     }
 
@@ -316,37 +415,47 @@ const createLeaveRequest = async (req, res) => {
       });
     }
 
-    // Create leave request
-    const leave = new Leave({
+    // Check / Auto-initialize leave balance
+    const currentYear = new Date().getFullYear();
+    let leaveBalance = await LeaveBalance.findOne({
       employee: employeeId,
-      organization: employee.organization,
       leaveType: leaveTypeId,
-      startDate,
-      endDate,
-      totalDays,
-      reason,
-      notes,
-      emergencyContact,
-      handover,
-      documents,
-      approvalLevel: leaveType.approvalLevels,
-      branch: employee.branch,
-      department: employee.department,
-      team: employee.team,
-      createdBy: req.user.userId
+      year: currentYear
     });
 
-    // Add initial approval (Department Manager)
-    leave.approvals.push({
+    if (!leaveBalance) {
+      const allocatedLimit = leaveType.annualLimit || totalDays || 15;
+      leaveBalance = new LeaveBalance({
+        employee: employeeId,
+        organization: employee.organization,
+        leaveType: leaveTypeId,
+        allocated: allocatedLimit,
+        used: 0,
+        pending: 0,
+        year: currentYear,
+        createdBy: req.user.userId
+      });
+      await leaveBalance.save();
+    }
+
+    const availableBalance = (leaveBalance.allocated || 0) + (leaveBalance.carriedForward || 0) - (leaveBalance.used || 0) - (leaveBalance.pending || 0);
+    if (totalDays > availableBalance && !req.body.force) {
+      return res.status(400).json({
+        success: false,
+        error: `Insufficient leave balance. Available: ${availableBalance}, Requested: ${totalDays}`
+      });
+    }
+
+    // Construct approval steps
+    const approvals = [{
       level: 1,
       approver: employee.reportingManager || null,
-      approverRole: 'dept_manager',
+      approverRole: employee.reportingManager ? 'dept_manager' : 'company_admin',
       status: 'pending'
-    });
+    }];
 
-    // Add second approval if required (HR Manager)
     if (leaveType.approvalLevels === 2) {
-      leave.approvals.push({
+      approvals.push({
         level: 2,
         approver: null,
         approverRole: 'hr_manager',
@@ -354,18 +463,43 @@ const createLeaveRequest = async (req, res) => {
       });
     }
 
+    // Create leave request
+    const leave = new Leave({
+      employee: employeeId,
+      organization: employee.organization,
+      leaveType: leaveTypeId,
+      startDate: start,
+      endDate: end,
+      totalDays,
+      reason: reason || 'Personal Leave',
+      notes: notes || null,
+      emergencyContact,
+      handover,
+      documents,
+      approvalLevel: leaveType.approvalLevels || 1,
+      approvals,
+      branch: employee.branch,
+      department: employee.department,
+      team: employee.team,
+      createdBy: req.user.userId
+    });
+
     await leave.save();
 
     // Update pending balance
-    leaveBalance.pending += totalDays;
+    leaveBalance.pending = (leaveBalance.pending || 0) + totalDays;
     await leaveBalance.save();
 
-    // Send notification to managers
-    const managerIds = leave.approvals.map(a => a.approver).filter(id => id);
-    await NotificationService.notifyLeaveRequest(leave._id, employeeId, managerIds);
+    // Send notification
+    try {
+      const managerIds = leave.approvals.map(a => a.approver).filter(Boolean);
+      await NotificationService.notifyLeaveRequest(leave._id, employeeId, managerIds);
+    } catch (notifErr) {
+      console.warn('⚠️ Notification skipped:', notifErr.message);
+    }
 
     // Populate for response
-    await leave.populate('employee', 'fullName email');
+    await leave.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await leave.populate('leaveType', 'name code');
     await leave.populate('organization', 'name');
     await leave.populate('branch', 'name');
@@ -391,6 +525,7 @@ const createLeaveRequest = async (req, res) => {
 // Get Leave Requests
 const getLeaveRequests = async (req, res) => {
   try {
+    const tenantOrg = getTenantOrg(req);
     const { 
       employee, 
       organization, 
@@ -401,12 +536,25 @@ const getLeaveRequests = async (req, res) => {
       startDate, 
       endDate, 
       page = 1, 
-      limit = 10 
+      limit = 50 
     } = req.query;
     
     const query = {};
-    if (employee) query.employee = employee;
-    if (organization) query.organization = organization;
+    if (tenantOrg) {
+      query.organization = tenantOrg;
+    } else if (organization) {
+      query.organization = organization;
+    }
+
+    if (req.user?.role === 'employee') {
+      const myEmp = await Employee.findOne({ user: req.user.userId });
+      if (myEmp) {
+        query.employee = myEmp._id;
+      }
+    } else if (employee) {
+      query.employee = employee;
+    }
+
     if (department) query.department = department;
     if (team) query.team = team;
     if (status) query.status = status;
@@ -418,16 +566,16 @@ const getLeaveRequests = async (req, res) => {
     }
 
     const leaves = await Leave.find(query)
-      .populate('employee', 'fullName email')
-      .populate('leaveType', 'name code')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
+      .populate('leaveType', 'name code isPaid annualLimit')
       .populate('organization', 'name')
       .populate('branch', 'name')
       .populate('department', 'name')
       .populate('team', 'name')
       .populate('approvals.approver', 'fullName email')
       .sort({ createdAt: -1 })
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+      .limit(parseInt(limit))
+      .skip((parseInt(page) - 1) * parseInt(limit));
 
     const total = await Leave.countDocuments(query);
 
@@ -457,15 +605,14 @@ const getLeaveRequests = async (req, res) => {
 const getLeaveById = async (req, res) => {
   try {
     const leave = await Leave.findById(req.params.id)
-      .populate('employee', 'fullName email')
-      .populate('leaveType', 'name code')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
+      .populate('leaveType', 'name code isPaid annualLimit')
       .populate('organization', 'name')
       .populate('branch', 'name')
       .populate('department', 'name')
       .populate('team', 'name')
       .populate('approvals.approver', 'fullName email')
-      .populate('handover.to', 'fullName email')
-      .populate('replacement', 'fullName email');
+      .populate('handover.to', 'fullName email');
 
     if (!leave) {
       return res.status(404).json({
@@ -504,89 +651,96 @@ const handleLeaveApproval = async (req, res) => {
     if (leave.status !== 'pending') {
       return res.status(400).json({
         success: false,
-        error: 'Leave request is not in pending status'
+        error: `Leave request is already ${leave.status}`
       });
     }
 
-    // Find the approval level
-    const approval = leave.approvals.find(a => a.level === approvalLevel);
+    // Find the approval step or pick pending
+    let approval = null;
+    if (approvalLevel) {
+      approval = leave.approvals.find(a => a.level === approvalLevel);
+    }
     if (!approval) {
-      return res.status(404).json({
-        success: false,
-        error: 'Approval level not found'
-      });
+      approval = leave.approvals.find(a => a.status === 'pending') || leave.approvals[0];
     }
 
-    // Update approval
-    approval.status = status;
-    approval.comments = comments;
-    approval.actionDate = new Date();
-    approval.approver = req.user.userId;
+    if (approval) {
+      approval.status = status;
+      approval.comments = comments || (status === 'approved' ? 'Approved' : 'Rejected');
+      approval.actionDate = new Date();
+      const empUser = await Employee.findOne({ user: req.user.userId });
+      approval.approver = empUser ? empUser._id : null;
+    }
 
-    // Check if all approvals are complete
-    const allApprovalsComplete = leave.approvals.every(a => a.status !== 'pending');
+    const currentYear = new Date().getFullYear();
+    const leaveBalance = await LeaveBalance.findOne({
+      employee: leave.employee,
+      leaveType: leave.leaveType,
+      year: currentYear
+    });
 
     if (status === 'rejected') {
       leave.status = 'rejected';
-      leave.rejectionReason = comments;
+      leave.rejectionReason = comments || 'Rejected by administrator/manager';
       
       // Restore pending balance
-      const currentYear = new Date().getFullYear();
-      const leaveBalance = await LeaveBalance.findOne({
-        employee: leave.employee,
-        leaveType: leave.leaveType,
-        year: currentYear
-      });
-      
       if (leaveBalance) {
-        leaveBalance.pending -= leave.totalDays;
+        leaveBalance.pending = Math.max(0, (leaveBalance.pending || 0) - leave.totalDays);
         await leaveBalance.save();
       }
-    } else if (allApprovalsComplete) {
-      leave.status = 'approved';
-      
-      // Deduct from balance
-      const currentYear = new Date().getFullYear();
-      const leaveBalance = await LeaveBalance.findOne({
-        employee: leave.employee,
-        leaveType: leave.leaveType,
-        year: currentYear
-      });
-      
-      if (leaveBalance) {
-        leaveBalance.pending -= leave.totalDays;
-        leaveBalance.used += leave.totalDays;
-        leaveBalance.balanceDeducted = true;
-        leaveBalance.balanceDeductedAt = new Date();
-        
-        // Add to history
-        leaveBalance.balanceHistory.push({
-          action: 'used',
-          days: leave.totalDays,
-          previousBalance: leaveBalance.used - leave.totalDays,
-          newBalance: leaveBalance.used,
-          reference: leave._id,
-          notes: `Leave approved: ${leave.reason}`,
-          updatedBy: req.user.userId
-        });
-        
-        await leaveBalance.save();
-      }
+    } else if (status === 'approved') {
+      const isAdmin = ['super_admin', 'company_admin', 'hr_manager'].includes(req.user.role);
+      const allApprovalsComplete = leave.approvals.every(a => a.status === 'approved');
 
-      // Update attendance records
-      await updateAttendanceForLeave(leave);
+      if (allApprovalsComplete || isAdmin) {
+        if (isAdmin) {
+          leave.approvals.forEach(a => {
+            if (a.status === 'pending') a.status = 'approved';
+          });
+        }
+
+        leave.status = 'approved';
+        leave.approvedBy = req.user.userId;
+        leave.approvedAt = new Date();
+        leave.balanceDeducted = true;
+        leave.balanceDeductedAt = new Date();
+
+        if (leaveBalance) {
+          leaveBalance.pending = Math.max(0, (leaveBalance.pending || 0) - leave.totalDays);
+          leaveBalance.used = (leaveBalance.used || 0) + leave.totalDays;
+          
+          leaveBalance.balanceHistory.push({
+            action: 'used',
+            days: leave.totalDays,
+            previousBalance: leaveBalance.used - leave.totalDays,
+            newBalance: leaveBalance.used,
+            reference: leave._id,
+            notes: `Leave approved: ${leave.reason || 'Approved'}`,
+            updatedBy: req.user.userId
+          });
+          
+          await leaveBalance.save();
+        }
+
+        // Update attendance records to on_leave
+        await updateAttendanceForLeave(leave);
+      }
     }
 
     await leave.save();
 
-    // Send notification to employee
-    if (status === 'approved') {
-      await NotificationService.notifyLeaveApproved(leave._id, leave.employee);
-    } else if (status === 'rejected') {
-      await NotificationService.notifyLeaveRejected(leave._id, leave.employee, comments);
+    // Send notification
+    try {
+      if (status === 'approved') {
+        await NotificationService.notifyLeaveApproved(leave._id, leave.employee);
+      } else if (status === 'rejected') {
+        await NotificationService.notifyLeaveRejected(leave._id, leave.employee, comments);
+      }
+    } catch (notifErr) {
+      console.warn('⚠️ Notification skipped:', notifErr.message);
     }
 
-    await leave.populate('employee', 'fullName email');
+    await leave.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await leave.populate('leaveType', 'name code');
     await leave.populate('approvals.approver', 'fullName email');
 
@@ -625,34 +779,34 @@ const cancelLeave = async (req, res) => {
       });
     }
 
+    const previousStatus = leave.status;
     leave.status = 'cancelled';
-    leave.cancellationReason = reason;
+    leave.cancellationReason = reason || 'Cancelled by user';
     leave.cancelledBy = req.user.userId;
     leave.cancelledAt = new Date();
 
-    // Restore balance if already deducted
-    if (leave.balanceDeducted) {
-      const currentYear = new Date().getFullYear();
-      const leaveBalance = await LeaveBalance.findOne({
-        employee: leave.employee,
-        leaveType: leave.leaveType,
-        year: currentYear
-      });
-      
-      if (leaveBalance) {
-        leaveBalance.used -= leave.totalDays;
-        
-        // Add to history
+    const currentYear = new Date().getFullYear();
+    const leaveBalance = await LeaveBalance.findOne({
+      employee: leave.employee,
+      leaveType: leave.leaveType,
+      year: currentYear
+    });
+
+    if (leaveBalance) {
+      if (previousStatus === 'approved' && leave.balanceDeducted) {
+        leaveBalance.used = Math.max(0, (leaveBalance.used || 0) - leave.totalDays);
         leaveBalance.balanceHistory.push({
           action: 'refunded',
           days: leave.totalDays,
           previousBalance: leaveBalance.used + leave.totalDays,
           newBalance: leaveBalance.used,
           reference: leave._id,
-          notes: `Leave cancelled: ${reason}`,
+          notes: `Leave cancelled refund: ${reason || 'Cancelled'}`,
           updatedBy: req.user.userId
         });
-        
+        await leaveBalance.save();
+      } else if (previousStatus === 'pending') {
+        leaveBalance.pending = Math.max(0, (leaveBalance.pending || 0) - leave.totalDays);
         await leaveBalance.save();
       }
     }
@@ -674,6 +828,55 @@ const cancelLeave = async (req, res) => {
   }
 };
 
+// Delete Leave Request
+const deleteLeaveRequest = async (req, res) => {
+  try {
+    const tenantOrg = getTenantOrg(req);
+    const query = { _id: req.params.id };
+    if (tenantOrg) query.organization = tenantOrg;
+
+    const leave = await Leave.findOne(query);
+    if (!leave) {
+      return res.status(404).json({
+        success: false,
+        error: 'Leave request not found'
+      });
+    }
+
+    // Adjust balance before deleting
+    const currentYear = new Date().getFullYear();
+    const leaveBalance = await LeaveBalance.findOne({
+      employee: leave.employee,
+      leaveType: leave.leaveType,
+      year: currentYear
+    });
+
+    if (leaveBalance) {
+      if (leave.status === 'pending') {
+        leaveBalance.pending = Math.max(0, (leaveBalance.pending || 0) - leave.totalDays);
+        await leaveBalance.save();
+      } else if (leave.status === 'approved' && leave.balanceDeducted) {
+        leaveBalance.used = Math.max(0, (leaveBalance.used || 0) - leave.totalDays);
+        await leaveBalance.save();
+      }
+    }
+
+    await Leave.findByIdAndDelete(leave._id);
+
+    res.status(200).json({
+      success: true,
+      message: 'Leave request deleted successfully'
+    });
+  } catch (error) {
+    console.error('❌ Delete Leave Request Error:', error.message);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to delete leave request',
+      details: error.message
+    });
+  }
+};
+
 // Helper function to update attendance for approved leave
 const updateAttendanceForLeave = async (leave) => {
   try {
@@ -682,19 +885,16 @@ const updateAttendanceForLeave = async (leave) => {
     
     const current = new Date(start);
     while (current <= end) {
-      // Check if attendance exists for this date
       const existingAttendance = await Attendance.findOne({
         employee: leave.employee,
         date: current
       });
 
       if (existingAttendance) {
-        // Update existing attendance
         existingAttendance.status = 'on_leave';
         existingAttendance.leaveApplication = leave._id;
         await existingAttendance.save();
       } else {
-        // Create new attendance record
         const attendance = new Attendance({
           employee: leave.employee,
           organization: leave.organization,
@@ -732,5 +932,6 @@ module.exports = {
   getLeaveRequests,
   getLeaveById,
   handleLeaveApproval,
-  cancelLeave
+  cancelLeave,
+  deleteLeaveRequest
 };

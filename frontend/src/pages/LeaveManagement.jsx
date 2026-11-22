@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { leaveService } from '../services/leaveService';
 import { employeeService } from '../services/employeeService';
+import UserAvatar from '../components/UserAvatar';
 import './LeaveManagement.css';
 
 const LeaveManagement = () => {
@@ -138,7 +139,12 @@ const LeaveManagement = () => {
     setSuccess('');
 
     try {
-      await leaveService.createLeaveRequest(formData);
+      const payload = {
+        ...formData,
+        employeeId: formData.employee,
+        leaveTypeId: formData.leaveType
+      };
+      await leaveService.createLeaveRequest(payload);
       setSuccess('Leave request submitted successfully');
       setShowModal(false);
       resetForm();
@@ -155,7 +161,21 @@ const LeaveManagement = () => {
     setSuccess('');
 
     try {
-      await leaveService.createLeaveType(typeFormData);
+      const payload = {
+        name: typeFormData.name,
+        code: typeFormData.code,
+        description: typeFormData.description,
+        annualLimit: Number(typeFormData.daysPerYear),
+        daysPerYear: Number(typeFormData.daysPerYear),
+        isPaid: Boolean(typeFormData.paid),
+        paid: Boolean(typeFormData.paid),
+        requiresApproval: Boolean(typeFormData.requiresApproval),
+        carryForward: {
+          enabled: Boolean(typeFormData.carryForward),
+          maxDays: Number(typeFormData.maxCarryForwardDays || 0)
+        }
+      };
+      await leaveService.createLeaveType(payload);
       setSuccess('Leave type created successfully');
       setShowModal(false);
       resetTypeForm();
@@ -187,6 +207,19 @@ const LeaveManagement = () => {
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
       setError(err.response?.data?.error || 'Cancel failed');
+    }
+  };
+
+  const handleDelete = async (id) => {
+    if (!window.confirm('Are you sure you want to delete this leave record?')) return;
+
+    try {
+      await leaveService.deleteLeave(id);
+      setSuccess('Leave record deleted successfully');
+      fetchLeaveRequests();
+      setTimeout(() => setSuccess(''), 3000);
+    } catch (err) {
+      setError(err.response?.data?.error || 'Delete failed');
     }
   };
 
@@ -226,14 +259,22 @@ const LeaveManagement = () => {
     resetTypeForm();
   };
 
-  const getEmployeeName = (empId) => {
-    const emp = employees.find(e => e._id === empId);
-    return emp ? `${emp.firstName} ${emp.lastName}` : 'Unknown';
+  const getEmployeeName = (emp) => {
+    if (!emp) return 'Unknown';
+    if (typeof emp === 'object') {
+      return emp.fullName || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || emp.name || 'Unknown';
+    }
+    const found = employees.find(e => e._id === emp);
+    return found ? (found.fullName || `${found.firstName} ${found.lastName}`.trim()) : 'Unknown';
   };
 
-  const getLeaveTypeName = (typeId) => {
-    const type = leaveTypes.find(t => t._id === typeId);
-    return type ? type.name : 'Unknown';
+  const getLeaveTypeName = (type) => {
+    if (!type) return 'Unknown';
+    if (typeof type === 'object') {
+      return type.name || 'Unknown';
+    }
+    const found = leaveTypes.find(t => t._id === type);
+    return found ? found.name : 'Unknown';
   };
 
   const getStatusColor = (status) => {
@@ -247,9 +288,11 @@ const LeaveManagement = () => {
   };
 
   const filteredRequests = leaveRequests.filter(request => {
-    const matchesSearch = getEmployeeName(request.employee).toLowerCase().includes(searchTerm.toLowerCase());
+    const empName = getEmployeeName(request.employee).toLowerCase();
+    const matchesSearch = empName.includes(searchTerm.toLowerCase());
     const matchesStatus = filterStatus === 'all' || request.status === filterStatus;
-    const matchesType = filterType === 'all' || request.leaveType === filterType;
+    const reqTypeId = typeof request.leaveType === 'object' ? request.leaveType?._id : request.leaveType;
+    const matchesType = filterType === 'all' || reqTypeId === filterType;
     
     return matchesSearch && matchesStatus && matchesType;
   });
@@ -263,11 +306,6 @@ const LeaveManagement = () => {
 
   return (
     <div className="leave-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
@@ -281,7 +319,7 @@ const LeaveManagement = () => {
             <i className="fas fa-plus"></i>
             New Request
           </button>
-          {(user?.role === 'super_admin' || user?.role === 'hr_manager') && (
+          {(user?.role === 'super_admin' || user?.role === 'company_admin' || user?.role === 'hr_manager') && (
             <button className="btn-secondary" onClick={() => openModal('type')}>
               <i className="fas fa-tag"></i>
               Add Leave Type
@@ -398,54 +436,69 @@ const LeaveManagement = () => {
                 </tr>
               </thead>
               <tbody>
-                {filteredRequests.map((request) => (
-                  <tr key={request._id}>
-                    <td>
-                      <div className="employee-cell">
-                        <div className="employee-avatar">
-                          {request.employee?.firstName?.charAt(0)}{request.employee?.lastName?.charAt(0)}
+                {filteredRequests.map((request) => {
+                  const empData = (typeof request.employee === 'object' && request.employee?._id)
+                    ? request.employee
+                    : employees.find(e => e._id === (request.employee?._id || request.employee));
+                  const empPhoto = empData?.profilePhoto || empData?.user?.avatar;
+                  const empName = getEmployeeName(request.employee);
+
+                  return (
+                    <tr key={request._id}>
+                      <td>
+                        <div className="employee-cell" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <UserAvatar
+                            src={empPhoto}
+                            name={empName}
+                            size="sm"
+                          />
+                          <span style={{ fontWeight: 600 }}>{empName}</span>
                         </div>
-                        <span>{getEmployeeName(request.employee)}</span>
-                      </div>
-                    </td>
-                    <td>{getLeaveTypeName(request.leaveType)}</td>
-                    <td>
-                      <div className="duration-cell">
-                        <div>{new Date(request.startDate).toLocaleDateString()}</div>
-                        <div className="to">to</div>
-                        <div>{new Date(request.endDate).toLocaleDateString()}</div>
-                      </div>
-                    </td>
-                    <td>{request.totalDays} day(s)</td>
-                    <td>
-                      <span 
-                        className="status-badge" 
-                        style={{ backgroundColor: `${getStatusColor(request.status)}20`, color: getStatusColor(request.status) }}
-                      >
-                        {request.status}
-                      </span>
-                    </td>
-                    <td>
-                      <div className="action-buttons">
-                        {request.status === 'pending' && (user?.role === 'super_admin' || user?.role === 'hr_manager' || user?.role === 'dept_manager') && (
-                          <>
-                            <button className="btn-icon btn-success" onClick={() => handleApproval(request._id, 'approved')} title="Approve">
-                              <i className="fas fa-check"></i>
+                      </td>
+                      <td>{getLeaveTypeName(request.leaveType)}</td>
+                      <td>
+                        <div className="duration-cell">
+                          <div>{new Date(request.startDate).toLocaleDateString()}</div>
+                          <div className="to">to</div>
+                          <div>{new Date(request.endDate).toLocaleDateString()}</div>
+                        </div>
+                      </td>
+                      <td>{request.totalDays} day(s)</td>
+                      <td>
+                        <span 
+                          className="status-badge" 
+                          style={{ backgroundColor: `${getStatusColor(request.status)}20`, color: getStatusColor(request.status) }}
+                        >
+                          {request.status}
+                        </span>
+                      </td>
+                      <td>
+                        <div className="action-buttons">
+                          {request.status === 'pending' && ['super_admin', 'company_admin', 'hr_manager', 'dept_manager'].includes(user?.role) && (
+                            <>
+                              <button className="btn-icon btn-success" onClick={() => handleApproval(request._id, 'approved')} title="Approve">
+                                <i className="fas fa-check"></i>
+                              </button>
+                              <button className="btn-icon btn-danger" onClick={() => handleApproval(request._id, 'rejected')} title="Reject">
+                                <i className="fas fa-times"></i>
+                              </button>
+                            </>
+                          )}
+                          {request.status === 'pending' && (
+                            <button className="btn-icon" onClick={() => handleCancel(request._id)} title="Cancel">
+                              <i className="fas fa-ban"></i>
                             </button>
-                            <button className="btn-icon btn-danger" onClick={() => handleApproval(request._id, 'rejected')} title="Reject">
-                              <i className="fas fa-times"></i>
+                          )}
+                          {['super_admin', 'company_admin'].includes(user?.role) && (
+                            <button className="btn-icon btn-danger" onClick={() => handleDelete(request._id)} title="Delete">
+                              <i className="fas fa-trash"></i>
                             </button>
-                          </>
-                        )}
-                        {request.status === 'pending' && (
-                          <button className="btn-icon" onClick={() => handleCancel(request._id)} title="Cancel">
-                            <i className="fas fa-ban"></i>
-                          </button>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -475,7 +528,7 @@ const LeaveManagement = () => {
                     <select name="employee" value={formData.employee} onChange={handleInputChange} required>
                       <option value="">Select Employee</option>
                       {employees.map(emp => (
-                        <option key={emp._id} value={emp._id}>{emp.firstName} {emp.lastName}</option>
+                        <option key={emp._id} value={emp._id}>{emp.fullName || `${emp.firstName} ${emp.lastName}`}</option>
                       ))}
                     </select>
                   </div>
@@ -484,7 +537,7 @@ const LeaveManagement = () => {
                     <select name="leaveType" value={formData.leaveType} onChange={handleInputChange} required>
                       <option value="">Select Leave Type</option>
                       {leaveTypes.map(type => (
-                        <option key={type._id} value={type._id}>{type.name} ({type.daysPerYear} days/year)</option>
+                        <option key={type._id} value={type._id}>{type.name} ({type.annualLimit ?? type.daysPerYear ?? 0} days/year)</option>
                       ))}
                     </select>
                   </div>

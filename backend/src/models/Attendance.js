@@ -35,13 +35,8 @@ const attendanceSchema = new mongoose.Schema({
       required: true
     },
     location: {
-      type: {
-        type: String,
-        enum: ['point', 'polygon']
-      },
-      coordinates: [Number],
-      address: String,
-      accuracy: Number
+      type: Object,
+      default: null
     },
     device: {
       type: String,
@@ -68,13 +63,8 @@ const attendanceSchema = new mongoose.Schema({
       default: null
     },
     location: {
-      type: {
-        type: String,
-        enum: ['point', 'polygon']
-      },
-      coordinates: [Number],
-      address: String,
-      accuracy: Number
+      type: Object,
+      default: null
     },
     device: {
       type: String,

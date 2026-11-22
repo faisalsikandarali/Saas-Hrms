@@ -18,6 +18,9 @@ const TeamManagement = () => {
   const [editingTeam, setEditingTeam] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [mounted, setMounted] = useState(false);
   const [formData, setFormData] = useState({
     name: '',
     code: '',
@@ -34,10 +37,9 @@ const TeamManagement = () => {
       meetingSchedule: ''
     }
   });
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    setMounted(true);
     fetchTeams();
     fetchOrganizations();
     fetchBranches();
@@ -47,12 +49,20 @@ const TeamManagement = () => {
   const fetchTeams = async () => {
     try {
       setLoading(true);
+      setError('');
       const response = await teamService.getAll();
-      if (response.data.success) {
-        setTeams(response.data.data.teams || []);
+      console.log('Teams response:', response);
+      if (response && response.data && response.data.success) {
+        setTeams(response.data.data.teams || response.data.data || []);
+      } else {
+        console.error('Invalid response format:', response);
+        setTeams([]);
+        setError('Invalid response from server');
       }
     } catch (err) {
-      setError('Failed to fetch teams');
+      console.error('Fetch teams error:', err);
+      setError('Failed to fetch teams: ' + (err.message || 'Unknown error'));
+      setTeams([]);
     } finally {
       setLoading(false);
     }
@@ -61,33 +71,48 @@ const TeamManagement = () => {
   const fetchOrganizations = async () => {
     try {
       const response = await organizationService.getAll();
-      if (response.data.success) {
-        setOrganizations(response.data.data.organizations || []);
+      console.log('Organizations response:', response);
+      if (response && response.data && response.data.success) {
+        setOrganizations(response.data.data.organizations || response.data.data || []);
+      } else {
+        console.error('Invalid organizations response:', response);
+        setOrganizations([]);
       }
     } catch (err) {
-      console.error('Failed to fetch organizations');
+      console.error('Failed to fetch organizations:', err);
+      setOrganizations([]);
     }
   };
 
   const fetchBranches = async () => {
     try {
       const response = await branchService.getAll();
-      if (response.data.success) {
-        setBranches(response.data.data.branches || []);
+      console.log('Branches response:', response);
+      if (response && response.data && response.data.success) {
+        setBranches(response.data.data.branches || response.data.data || []);
+      } else {
+        console.error('Invalid branches response:', response);
+        setBranches([]);
       }
     } catch (err) {
-      console.error('Failed to fetch branches');
+      console.error('Failed to fetch branches:', err);
+      setBranches([]);
     }
   };
 
   const fetchDepartments = async () => {
     try {
       const response = await departmentService.getAll();
-      if (response.data.success) {
-        setDepartments(response.data.data.departments || []);
+      console.log('Departments response:', response);
+      if (response && response.data && response.data.success) {
+        setDepartments(response.data.data.departments || response.data.data || []);
+      } else {
+        console.error('Invalid departments response:', response);
+        setDepartments([]);
       }
     } catch (err) {
-      console.error('Failed to fetch departments');
+      console.error('Failed to fetch departments:', err);
+      setDepartments([]);
     }
   };
 
@@ -282,6 +307,15 @@ const TeamManagement = () => {
       : 0
   };
 
+  if (!mounted) {
+    return (
+      <div className="loading">
+        <i className="fas fa-spinner fa-spin"></i>
+        Loading...
+      </div>
+    );
+  }
+
   if (user?.role !== 'super_admin' && user?.role !== 'hr_manager' && user?.role !== 'dept_manager') {
     return (
       <div className="access-denied">
@@ -294,11 +328,6 @@ const TeamManagement = () => {
 
   return (
     <div className="team-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
@@ -392,6 +421,16 @@ const TeamManagement = () => {
         <div className="loading">
           <i className="fas fa-spinner fa-spin"></i>
           Loading teams...
+        </div>
+      ) : error ? (
+        <div className="error-state">
+          <i className="fas fa-exclamation-triangle"></i>
+          <h3>Error Loading Teams</h3>
+          <p>{error}</p>
+          <button className="btn-primary" onClick={fetchTeams}>
+            <i className="fas fa-redo"></i>
+            Retry
+          </button>
         </div>
       ) : (
         <div className="teams-grid">

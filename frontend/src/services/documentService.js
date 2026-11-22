@@ -27,7 +27,7 @@ export const documentService = {
   
   // Download document
   downloadDocument: (id) => {
-    const baseUrl = nodeApi.defaults.baseURL || 'http://localhost:5000'
+    const baseUrl = nodeApi.defaults.baseURL || ''
     return `${baseUrl}/api/documents/${id}/download`
   },
   

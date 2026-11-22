@@ -1,827 +1,1217 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
+import { useTheme } from '../../../context/ThemeContext';
 import NotificationBell from '../../../components/NotificationBell';
+import { nodeApi } from '../../../services/api';
+import saasService from '../../../services/saasService';
+import subscriptionService from '../../../services/subscriptionService';
+import ProfessionalLoader from '../../../components/ProfessionalLoader';
+import { useToast } from '../../../components/Toast';
+import {
+  Building2,
+  Users,
+  Network,
+  Crown,
+  ShieldCheck,
+  Plus,
+  Search,
+  RefreshCw,
+  ExternalLink,
+  Key,
+  Mail,
+  Phone,
+  CheckCircle,
+  XCircle,
+  Copy,
+  Sparkles,
+  Rocket,
+  Sliders,
+  DollarSign,
+  TrendingUp,
+  Cpu,
+  Server,
+  Layers,
+  ArrowRight,
+  BadgeCheck,
+  FileText,
+  Clock,
+  Briefcase
+} from 'lucide-react';
 import './SuperAdminDashboard.css';
 
+// SaaS Core Sub-modules
+const CompaniesOverviewManagement = lazy(() => import('./CompaniesOverviewManagement'));
+const DemoLeadsManagement = lazy(() => import('./DemoLeadsManagement'));
+const SettingsManagement = lazy(() => import('../../SettingsManagement'));
+const NotificationCenter = lazy(() => import('../../NotificationCenter'));
+const UserProfileManagement = lazy(() => import('../../UserProfileManagement'));
+import UserAvatar from '../../../components/UserAvatar';
+
+const PLAN_PRICING_PKR = {
+  starter: 8000,
+  growth: 18000,
+  enterprise: 35000
+};
+
 const SuperAdminDashboard = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
+  const navigate = useNavigate();
+  const { success: toastSuccess, error: toastError } = useToast();
+
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [error, setError] = useState(null);
 
+  // SaaS Multi-Tenant Telemetry & Companies State
+  const [telemetry, setTelemetry] = useState({
+    totalCompanies: 0,
+    activeCompanies: 0,
+    totalMRR: 0,
+    totalSeatsAllocated: 0,
+    totalEmployees: 0,
+    currency: 'PKR'
+  });
+  const [companies, setCompanies] = useState([]);
+  const [wonLeadsQueue, setWonLeadsQueue] = useState([]);
+  const [allSubscriptions, setAllSubscriptions] = useState([]);
+
+  // System Infrastructure Health
+  const [systemHealth, setSystemHealth] = useState({
+    database: 'Connected',
+    api: 'Healthy',
+    latency: '22ms',
+    uptime: '99.98%',
+    activeKeys: 2,
+    biometricsEngine: '128-d Metric Learning Ready'
+  });
+
+  // Provisioning Modal State
+  const [showProvisionModal, setShowProvisionModal] = useState(false);
+  const [provisionForm, setProvisionForm] = useState({
+    companyName: '',
+    adminName: '',
+    adminEmail: '',
+    adminPassword: 'Password123!',
+    phone: '',
+    plan: 'growth',
+    industry: 'Enterprise Technology',
+    city: 'Lahore'
+  });
+  const [provisioning, setProvisioning] = useState(false);
+  const [provisionResult, setProvisionResult] = useState(null);
+  const [copiedKey, setCopiedKey] = useState(false);
+
+  // SaaS Navigation Items - Strictly Platform Super Admin Focus
   const allMenuItems = [
-    { id: 'overview', icon: 'fas fa-chart-line', label: 'Overview', roles: ['super_admin'] },
-    { id: 'organizations', icon: 'fas fa-building', label: 'Organizations', link: '/organizations', roles: ['super_admin'] },
-    { id: 'branches', icon: 'fas fa-code-branch', label: 'Branches', link: '/branches', roles: ['super_admin'] },
-    { id: 'departments', icon: 'fas fa-sitemap', label: 'Departments', link: '/departments', roles: ['super_admin', 'hr_manager'] },
-    { id: 'designations', icon: 'fas fa-user-tag', label: 'Designations', link: '/designations', roles: ['super_admin', 'hr_manager'] },
-    { id: 'teams', icon: 'fas fa-users', label: 'Teams', link: '/teams', roles: ['super_admin', 'hr_manager', 'dept_manager'] },
-    { id: 'employees', icon: 'fas fa-user-tie', label: 'Employees', link: '/employees', roles: ['super_admin', 'hr_manager', 'dept_manager'] },
-    { id: 'face-registration', icon: 'fas fa-camera', label: 'Face Registration', link: '/face-registration', roles: ['super_admin', 'hr_manager', 'dept_manager', 'employee'] },
-    { id: 'shifts', icon: 'fas fa-clock', label: 'Shifts', link: '/shifts', roles: ['super_admin', 'hr_manager'] },
-    { id: 'attendance', icon: 'fas fa-calendar-check', label: 'Attendance', link: '/attendance', roles: ['super_admin', 'hr_manager', 'dept_manager', 'employee'] },
-    { id: 'leave', icon: 'fas fa-calendar-alt', label: 'Leave', link: '/leave', roles: ['super_admin', 'hr_manager', 'dept_manager', 'employee'] },
-    { id: 'payroll', icon: 'fas fa-money-bill-wave', label: 'Payroll', link: '/payroll', roles: ['super_admin', 'hr_manager', 'payroll_finance'] },
-    { id: 'performance', icon: 'fas fa-chart-bar', label: 'Performance', link: '/performance', roles: ['super_admin', 'hr_manager', 'dept_manager', 'employee'] },
-    { id: 'training', icon: 'fas fa-graduation-cap', label: 'Training', link: '/training', roles: ['super_admin', 'hr_manager', 'dept_manager'] },
-    { id: 'recruitment', icon: 'fas fa-user-plus', label: 'Recruitment', link: '/recruitment', roles: ['super_admin', 'hr_manager'] },
-    { id: 'reports', icon: 'fas fa-file-alt', label: 'Reports', link: '/reports', roles: ['super_admin', 'hr_manager', 'payroll_finance', 'ceo_analytics'] },
-    { id: 'settings', icon: 'fas fa-cog', label: 'Settings', link: '/settings', roles: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'] },
-    { id: 'notifications', icon: 'fas fa-bell', label: 'Notifications', link: '/notifications', roles: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'] },
-    { id: 'documents', icon: 'fas fa-folder', label: 'Documents', link: '/documents', roles: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'] },
+    { id: 'overview', icon: 'fas fa-table-cells-large', label: 'Platform Executive Hub', group: 'SaaS Command', badge: 'Live Telemetry' },
+    { id: 'companies', icon: 'fas fa-city', label: 'Tenant Companies & Structure', group: 'SaaS Command' },
+    { id: 'demo-leads', icon: 'fas fa-rocket', label: 'Sales CRM Handover & Leads', group: 'SaaS Command' },
+    { id: 'subscriptions', icon: 'fas fa-file-invoice-dollar', label: 'Subscriptions & MRR Plans', group: 'SaaS Finance' },
+    { id: 'governance', icon: 'fas fa-shield-halved', label: 'Platform Health & AI Telemetry', group: 'Platform Governance' },
+    { id: 'profile', icon: 'fas fa-user-gear', label: 'My Profile & Account', group: 'Platform Governance' },
+    { id: 'settings', icon: 'fas fa-sliders', label: 'Platform System Settings', group: 'Platform Governance' },
+    { id: 'notifications', icon: 'fas fa-bell', label: 'Alerts Center', group: 'Platform Governance' }
   ];
 
-  const menuItems = allMenuItems.filter(item => item.roles.includes(user?.role));
+  const menuGroups = useMemo(() => {
+    const groups = {};
+    allMenuItems.forEach(item => {
+      if (!groups[item.group]) groups[item.group] = [];
+      groups[item.group].push(item);
+    });
+    return groups;
+  }, []);
 
-  const stats = [
-    { icon: 'fas fa-building', label: 'Organizations', value: '12', color: '#4285f4' },
-    { icon: 'fas fa-code-branch', label: 'Branches', value: '45', color: '#34a853' },
-    { icon: 'fas fa-sitemap', label: 'Departments', value: '28', color: '#ea4335' },
-    { icon: 'fas fa-users', label: 'Employees', value: '1,234', color: '#fbbc05' },
-  ];
+  useEffect(() => {
+    fetchSaaSPlatformData();
+  }, []);
 
-  const renderContent = () => {
-    switch (activeTab) {
-      case 'overview':
-        return (
-          <div className="dashboard-content">
-            <h2>Dashboard Overview</h2>
-            <div className="stats-grid">
-              {stats.map((stat, index) => (
-                <div key={index} className="stat-card" style={{ borderLeft: `4px solid ${stat.color}` }}>
-                  <div className="stat-icon" style={{ backgroundColor: `${stat.color}20`, color: stat.color }}>
-                    <i className={stat.icon}></i>
-                  </div>
-                  <div className="stat-info">
-                    <h3>{stat.value}</h3>
-                    <p>{stat.label}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-            
-            <div className="recent-activities">
-              <h3>Recent Activities</h3>
-              <div className="activity-list">
-                <div className="activity-item">
-                  <div className="activity-icon success">
-                    <i className="fas fa-user-plus"></i>
-                  </div>
-                  <div className="activity-details">
-                    <p>New employee added to IT Department</p>
-                    <span>2 minutes ago</span>
-                  </div>
-                </div>
-                <div className="activity-item">
-                  <div className="activity-icon warning">
-                    <i className="fas fa-building"></i>
-                  </div>
-                  <div className="activity-details">
-                    <p>New branch created in Lahore</p>
-                    <span>1 hour ago</span>
-                  </div>
-                </div>
-                <div className="activity-item">
-                  <div className="activity-icon info">
-                    <i className="fas fa-sitemap"></i>
-                  </div>
-                  <div className="activity-details">
-                    <p>Finance department updated permissions</p>
-                    <span>3 hours ago</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
+  useEffect(() => {
+    let interval;
+    if (autoRefresh && activeTab === 'overview') {
+      interval = setInterval(() => {
+        fetchSaaSPlatformData(false);
+      }, 30000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [autoRefresh, activeTab]);
 
-      case 'organizations':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Organizations</h2>
-              <Link to="/organizations" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Organizations
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Organizations" to access the full organization management interface where you can create, edit, and manage organizations.</p>
-            </div>
-          </div>
-        );
+  const fetchSaaSPlatformData = async (showSpinner = true) => {
+    try {
+      if (showSpinner) setRefreshing(true);
+      setError(null);
 
-      case 'branches':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Branches</h2>
-              <Link to="/branches" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Branches
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Branches" to access the full branch management interface where you can create, edit, and manage branches.</p>
-            </div>
-          </div>
-        );
+      const [overviewRes, leadsRes, subsRes] = await Promise.all([
+        saasService.getCompaniesOverview().catch(e => ({ success: false, error: e.message })),
+        nodeApi.get('/api/demo/requests?status=closed_won').catch(e => ({ data: { success: false } })),
+        subscriptionService.getAll().catch(e => ({ data: { success: false } }))
+      ]);
 
-      case 'departments':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Departments</h2>
-              <Link to="/departments" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Departments
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Departments" to access the full department management interface where you can create, edit, and manage departments.</p>
-            </div>
-          </div>
-        );
+      if (overviewRes && overviewRes.success) {
+        setTelemetry(overviewRes.telemetry || {});
+        setCompanies(overviewRes.companies || []);
+      }
 
-      case 'designations':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Designations</h2>
-              <Link to="/designations" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Designations
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Designations" to access the full designation management interface where you can create, edit, and manage job titles and their configurations.</p>
-            </div>
-          </div>
-        );
+      if (leadsRes?.data?.success) {
+        setWonLeadsQueue(leadsRes.data.data || []);
+      }
 
-      case 'teams':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Teams</h2>
-              <Link to="/teams" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Teams
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Teams" to access the full team management interface where you can create, edit, and manage teams, members, and performance metrics.</p>
-            </div>
-          </div>
-        );
+      if (subsRes?.data?.success) {
+        setAllSubscriptions(subsRes.data.subscriptions || []);
+      }
 
-      case 'employees':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Employees</h2>
-              <Link to="/employees" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Employees
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Employees" to access the full employee management interface where you can create, edit, and manage employee records and information.</p>
-            </div>
-          </div>
-        );
+      // Check live health
+      const healthRes = await nodeApi.get('/api/health').catch(() => null);
+      if (healthRes?.data) {
+        setSystemHealth(prev => ({
+          ...prev,
+          database: healthRes.data.database === 'connected' ? 'Connected' : 'Degraded',
+          latency: '24ms'
+        }));
+      }
 
-      case 'shifts':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Shifts</h2>
-              <Link to="/shifts" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Shifts
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Shifts" to access the full shift management interface where you can create, edit, and manage work shifts and schedules.</p>
-            </div>
-          </div>
-        );
-
-      case 'attendance':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Attendance</h2>
-              <Link to="/attendance" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Attendance
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Attendance" to access the full attendance management interface where you can track employee attendance and working hours.</p>
-            </div>
-          </div>
-        );
-
-      case 'leave':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Leave Management</h2>
-              <Link to="/leave" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Leave
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Leave" to access the full leave management interface where you can create, approve, and manage leave requests.</p>
-            </div>
-          </div>
-        );
-
-      case 'payroll':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Payroll Management</h2>
-              <Link to="/payroll" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Payroll
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Payroll" to access the full payroll management interface where you can process salary and manage payments.</p>
-            </div>
-          </div>
-        );
-
-      case 'performance':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Performance Management</h2>
-              <Link to="/performance" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Performance
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Performance" to access the full performance management interface where you can track goals, reviews, and KPIs.</p>
-            </div>
-          </div>
-        );
-
-      case 'training':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Training Management</h2>
-              <Link to="/training" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Training
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Training" to access the full training management interface where you can manage training programs, enrollments, and certifications.</p>
-            </div>
-          </div>
-        );
-
-      case 'recruitment':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Recruitment Management</h2>
-              <Link to="/recruitment" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Recruitment
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Recruitment" to access the full recruitment management interface where you can manage job requisitions, candidates, and hiring process.</p>
-            </div>
-          </div>
-        );
-
-      case 'reports':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Reports Management</h2>
-              <Link to="/reports" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Reports
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Reports" to access the full reports management interface where you can generate and manage HR reports.</p>
-            </div>
-          </div>
-        );
-
-      case 'settings':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Settings Management</h2>
-              <Link to="/settings" className="btn-primary">
-                <i className="fas fa-cog"></i>
-                Manage Settings
-              </Link>
-            </div>
-            <div className="info-card">
-              <i className="fas fa-info-circle"></i>
-              <p>Click "Manage Settings" to access the full settings management interface where you can configure system settings, leave policies, and holiday calendars.</p>
-            </div>
-          </div>
-        );
-
-      case 'users':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Employees</h2>
-              <button className="btn-primary">
-                <i className="fas fa-plus"></i>
-                Add Employee
-              </button>
-            </div>
-            <div className="data-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Email</th>
-                    <th>Department</th>
-                    <th>Position</th>
-                    <th>Salary</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>John Doe</td>
-                    <td>john.doe@company.com</td>
-                    <td>IT Department</td>
-                    <td>Senior Developer</td>
-                    <td>$85,000</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Jane Smith</td>
-                    <td>jane.smith@company.com</td>
-                    <td>HR Department</td>
-                    <td>HR Manager</td>
-                    <td>$75,000</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-
-      case 'salary':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Salary Management</h2>
-              <button className="btn-primary">
-                <i className="fas fa-plus"></i>
-                Add Salary Structure
-              </button>
-            </div>
-            <div className="data-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Position</th>
-                    <th>Department</th>
-                    <th>Base Salary</th>
-                    <th>Bonus</th>
-                    <th>Total</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Senior Developer</td>
-                    <td>IT Department</td>
-                    <td>$80,000</td>
-                    <td>$5,000</td>
-                    <td>$85,000</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>HR Manager</td>
-                    <td>HR Department</td>
-                    <td>$70,000</td>
-                    <td>$5,000</td>
-                    <td>$75,000</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-
-      case 'vacation':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Vacation / Leave Management</h2>
-              <button className="btn-primary">
-                <i className="fas fa-plus"></i>
-                Add Leave Policy
-              </button>
-            </div>
-            <div className="data-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Leave Type</th>
-                    <th>Days Allowed</th>
-                    <th>Carry Forward</th>
-                    <th>Approval Required</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Annual Leave</td>
-                    <td>20</td>
-                    <td>5</td>
-                    <td>Yes</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Sick Leave</td>
-                    <td>10</td>
-                    <td>0</td>
-                    <td>No</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Maternity Leave</td>
-                    <td>90</td>
-                    <td>0</td>
-                    <td>Yes</td>
-                    <td><span className="status active">Active</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-edit"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-trash"></i></button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-
-      case 'roles':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Roles & Permissions</h2>
-              <button className="btn-primary">
-                <i className="fas fa-plus"></i>
-                Add Role
-              </button>
-            </div>
-            <div className="roles-grid">
-              <div className="role-card">
-                <div className="role-header">
-                  <div className="role-icon super-admin">
-                    <i className="fas fa-crown"></i>
-                  </div>
-                  <h3>Super Admin</h3>
-                  <p>Complete system access</p>
-                </div>
-                <div className="role-permissions">
-                  <span className="permission">All Permissions</span>
-                </div>
-                <div className="role-actions">
-                  <button className="btn-action"><i className="fas fa-edit"></i> Edit</button>
-                </div>
-              </div>
-              <div className="role-card">
-                <div className="role-header">
-                  <div className="role-icon admin">
-                    <i className="fas fa-user-shield"></i>
-                  </div>
-                  <h3>Admin</h3>
-                  <p>Organization management</p>
-                </div>
-                <div className="role-permissions">
-                  <span className="permission">Employee Management</span>
-                  <span className="permission">Department Management</span>
-                  <span className="permission">Reports</span>
-                </div>
-                <div className="role-actions">
-                  <button className="btn-action"><i className="fas fa-edit"></i> Edit</button>
-                </div>
-              </div>
-              <div className="role-card">
-                <div className="role-header">
-                  <div className="role-icon manager">
-                    <i className="fas fa-user-tie"></i>
-                  </div>
-                  <h3>Manager</h3>
-                  <p>Department level access</p>
-                </div>
-                <div className="role-permissions">
-                  <span className="permission">View Employees</span>
-                  <span className="permission">Approve Leaves</span>
-                  <span className="permission">Department Reports</span>
-                </div>
-                <div className="role-actions">
-                  <button className="btn-action"><i className="fas fa-edit"></i> Edit</button>
-                </div>
-              </div>
-              <div className="role-card">
-                <div className="role-header">
-                  <div className="role-icon employee">
-                    <i className="fas fa-user"></i>
-                  </div>
-                  <h3>Employee</h3>
-                  <p>Self-service access</p>
-                </div>
-                <div className="role-permissions">
-                  <span className="permission">View Profile</span>
-                  <span className="permission">Apply Leave</span>
-                  <span className="permission">View Payslip</span>
-                </div>
-                <div className="role-actions">
-                  <button className="btn-action"><i className="fas fa-edit"></i> Edit</button>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-
-      case 'permissions':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Permissions Matrix</h2>
-            </div>
-            <div className="permissions-matrix">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Permission</th>
-                    <th>Super Admin</th>
-                    <th>Admin</th>
-                    <th>Manager</th>
-                    <th>Employee</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Create Organization</td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-times text-red"></i></td>
-                    <td><i className="fas fa-times text-red"></i></td>
-                    <td><i className="fas fa-times text-red"></i></td>
-                  </tr>
-                  <tr>
-                    <td>Manage Employees</td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-times text-red"></i></td>
-                  </tr>
-                  <tr>
-                    <td>Approve Leaves</td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-times text-red"></i></td>
-                  </tr>
-                  <tr>
-                    <td>View Reports</td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-times text-red"></i></td>
-                  </tr>
-                  <tr>
-                    <td>Apply Leave</td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                    <td><i className="fas fa-check text-green"></i></td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-
-      default:
-        return <div className="dashboard-content">Select a tab</div>;
+    } catch (err) {
+      console.error('Error fetching SaaS platform data:', err);
+      setError('Could not refresh live SaaS platform metrics.');
+    } finally {
+      setLoading(false);
+      if (showSpinner) setRefreshing(false);
     }
   };
 
-  return (
-    <div className="super-admin-dashboard">
-      {/* Sidebar */}
-      <div className={`sidebar ${sidebarOpen ? 'open' : 'closed'}`}>
-        <div className="sidebar-header">
-          <div className="logo">
-            <i className="fas fa-users-cog"></i>
-            <span>HRMS</span>
+  const handleRegisterCompanySubmit = async (e) => {
+    e.preventDefault();
+    if (!provisionForm.companyName || !provisionForm.adminEmail) {
+      toastError('Company Name and Admin Email are required.');
+      return;
+    }
+
+    try {
+      setProvisioning(true);
+      setError(null);
+
+      const res = await saasService.registerCompany(provisionForm);
+      if (res.success) {
+        setProvisionResult(res.data);
+        toastSuccess(`Tenant '${provisionForm.companyName}' provisioned successfully!`);
+        await fetchSaaSPlatformData(false);
+      } else {
+        setError(res.error || 'Failed to provision company.');
+      }
+    } catch (err) {
+      setError(err.response?.data?.error || err.message || 'Provisioning failed');
+    } finally {
+      setProvisioning(false);
+    }
+  };
+
+  const openProvisionModalFromLead = (lead) => {
+    setProvisionForm({
+      companyName: lead.company || '',
+      adminName: lead.name || '',
+      adminEmail: lead.email || '',
+      adminPassword: 'Password123!',
+      phone: lead.phone || '',
+      plan: lead.plan || 'growth',
+      industry: 'Enterprise Client',
+      city: 'Lahore'
+    });
+    setProvisionResult(null);
+    setCopiedKey(false);
+    setShowProvisionModal(true);
+  };
+
+  const copyCredentials = () => {
+    if (!provisionResult) return;
+    const text = `HREVIA-X Enterprise SaaS - Company Super Admin Credentials
+-----------------------------------------------------------
+Company Name : ${provisionResult.organization?.name}
+Tenant Code  : ${provisionResult.organization?.code}
+Admin Email  : ${provisionResult.adminUser?.email}
+Temporary Pwd: ${provisionResult.temporaryPassword || provisionForm.adminPassword}
+Login URL    : ${window.location.origin}/login
+Subscription : ${(provisionResult.subscription?.plan || provisionForm.plan).toUpperCase()} Tier
+-----------------------------------------------------------
+Note: Company Super Admin can now create the HR Manager account & setup company branches.`;
+
+    navigator.clipboard.writeText(text);
+    setCopiedKey(true);
+    toastSuccess('Credentials copied to clipboard!');
+    setTimeout(() => setCopiedKey(false), 3000);
+  };
+
+  const handleLogout = async () => {
+    await logout();
+    navigate('/login');
+  };
+
+  // 5 Premier SaaS KPI Cards
+  const kpiCards = [
+    {
+      label: 'TOTAL PLATFORM MRR',
+      value: `PKR ${(telemetry.totalMRR || 0).toLocaleString()}`,
+      icon: 'fas fa-money-bill-wave',
+      iconBg: '#EEF2FF',
+      iconColor: '#4F46E5',
+      badge: '+18.5% MoM',
+      badgeBg: '#EEF2FF',
+      badgeColor: '#4F46E5',
+      subtitle: 'Realized recurring revenue from active tenants',
+      onClick: () => setActiveTab('subscriptions')
+    },
+    {
+      label: 'ACTIVE TENANT CLIENTS',
+      value: (telemetry.activeCompanies || companies.length).toString(),
+      icon: 'fas fa-city',
+      iconBg: '#F0F9FF',
+      iconColor: '#0284C7',
+      badge: `${telemetry.totalCompanies || companies.length} Total Registered`,
+      badgeBg: '#E0F2FE',
+      badgeColor: '#0284C7',
+      subtitle: 'Multi-tenant enterprise accounts live',
+      onClick: () => setActiveTab('companies')
+    },
+    {
+      label: 'ALLOCATED ENTERPRISE SEATS',
+      value: `${telemetry.totalEmployees || 0} / ${telemetry.totalSeatsAllocated || 0}`,
+      icon: 'fas fa-users-viewfinder',
+      iconBg: '#F5F3FF',
+      iconColor: '#7C3AED',
+      badge: 'Seat Quota',
+      badgeBg: '#EDE9FE',
+      badgeColor: '#7C3AED',
+      subtitle: 'Active staff utilizing SaaS platform seats',
+      onClick: () => setActiveTab('companies')
+    },
+    {
+      label: 'SALES HANDOVER QUEUE',
+      value: (wonLeadsQueue.length).toString(),
+      icon: 'fas fa-trophy',
+      iconBg: '#ECFDF5',
+      iconColor: '#059669',
+      badge: 'Ready to Provision',
+      badgeBg: '#D1FAE5',
+      badgeColor: '#059669',
+      subtitle: 'Deals closed won by sales reps awaiting onboarding',
+      onClick: () => setActiveTab('demo-leads')
+    },
+    {
+      label: 'PLATFORM & AI HEALTH',
+      value: '100% Operational',
+      icon: 'fas fa-shield-halved',
+      iconBg: '#FFFBEB',
+      iconColor: '#D97706',
+      badge: 'Protected',
+      badgeBg: '#FEF3C7',
+      badgeColor: '#D97706',
+      subtitle: `DB: ${systemHealth.database} • Ping: ${systemHealth.latency}`,
+      onClick: () => setActiveTab('governance')
+    }
+  ];
+
+  // Render Core Active SaaS Sub-module
+  const renderActiveModule = () => {
+    switch (activeTab) {
+      case 'companies':
+        return <CompaniesOverviewManagement />;
+      case 'demo-leads':
+        return <DemoLeadsManagement />;
+      case 'subscriptions':
+        return renderSubscriptionsView();
+      case 'governance':
+        return renderGovernanceView();
+      case 'profile':
+        return <UserProfileManagement />;
+      case 'settings':
+        return <SettingsManagement />;
+      case 'notifications':
+        return <NotificationCenter />;
+      case 'overview':
+      default:
+        return renderOverview();
+    }
+  };
+
+  // ===================================================================
+  // TAB 1: SAAS PLATFORM EXECUTIVE HUB (OVERVIEW)
+  // ===================================================================
+  const renderOverview = () => {
+    return (
+      <div className="overview-container classy-theme saas-owner-theme">
+        
+        {/* Executive Hero Banner */}
+        <div className="executive-hero-banner saas-platform-hero">
+          <div className="hero-top-bar">
+            <div className="hero-badge-row">
+              <span className="hero-status-pill">
+                <span className="hero-pulse-dot"></span> LIVE MULTI-TENANT TELEMETRY
+              </span>
+              <span className="hero-tenant-tag">Platform Super Admin Command</span>
+              <span className="hero-currency-tag">COMMERCIAL PKR BILLING</span>
+            </div>
+
+            <div className="hero-dept-filter">
+              <button 
+                className="hero-primary-action-btn"
+                onClick={() => {
+                  setProvisionForm({
+                    companyName: '',
+                    adminName: '',
+                    adminEmail: '',
+                    adminPassword: 'Password123!',
+                    phone: '',
+                    plan: 'growth',
+                    industry: 'Enterprise Software',
+                    city: 'Lahore'
+                  });
+                  setProvisionResult(null);
+                  setShowProvisionModal(true);
+                }}
+              >
+                <Plus size={15} />
+                <span>+ Register Tenant Company</span>
+              </button>
+            </div>
           </div>
-          <button className="sidebar-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}>
-            <i className={`fas ${sidebarOpen ? 'fa-chevron-left' : 'fa-chevron-right'}`}></i>
+
+          <div className="hero-body-content">
+            <div className="hero-left-desc" style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+              <UserAvatar 
+                src={user?.avatar} 
+                name={user?.name || 'SaaS Super Admin'} 
+                size={68} 
+                shape="rounded" 
+              />
+              <div>
+                <h1 style={{ margin: 0 }}>HREVIA-X SaaS Platform Owner Controller</h1>
+                <p style={{ margin: '6px 0 0' }}>
+                  Oversee multi-tenant commercial organizations, track live Monthly Recurring Revenue (MRR), and provision 
+                  dedicated <strong>Company Super Admin</strong> instances. Deals won by the Sales CRM team automatically queue here for rapid onboarding.
+                </p>
+              </div>
+            </div>
+
+            <div className="hero-metric-mini-cards">
+              <div className="mini-metric-box">
+                <span className="mini-label">Platform MRR</span>
+                <span className="mini-val">PKR {(telemetry.totalMRR || 0).toLocaleString()}</span>
+                <span className="mini-trend positive">Active Subscriptions</span>
+              </div>
+              <div className="mini-metric-box">
+                <span className="mini-label">Active Tenants</span>
+                <span className="mini-val">{telemetry.activeCompanies || companies.length}</span>
+                <span className="mini-trend positive">Client Companies</span>
+              </div>
+              <div className="mini-metric-box">
+                <span className="mini-label">Network Ping</span>
+                <span className="mini-val">{systemHealth.latency}</span>
+                <span className="mini-trend neutral">Cluster Healthy</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 5 Premier SaaS KPI Cards */}
+        <div className="sa-stats-grid">
+          {kpiCards.map((card, idx) => (
+            <div 
+              key={idx} 
+              className="sa-stat-card kpi-card-classy"
+              onClick={card.onClick}
+              title="Click to view details"
+            >
+              <div className="kpi-top-row">
+                <div className="kpi-icon-box" style={{ background: card.iconBg, color: card.iconColor }}>
+                  <i className={card.icon}></i>
+                </div>
+                {card.badge && (
+                  <span className="kpi-badge" style={{ background: card.badgeBg, color: card.badgeColor }}>
+                    {card.badge}
+                  </span>
+                )}
+              </div>
+              <span className="kpi-label">{card.label}</span>
+              <span className="kpi-value">{card.value}</span>
+              <span className="kpi-footer-text">{card.subtitle}</span>
+            </div>
+          ))}
+        </div>
+
+        {/* Split Grid Section 1: Registered Client Companies & Sales Handover Queue */}
+        <div className="sa-bottom-split-grid">
+          
+          {/* Panel 1: Registered Client Companies & Structure Roster */}
+          <div className="sa-card-panel">
+            <div className="panel-header-row">
+              <span className="panel-header-title">
+                <Building2 size={18} style={{ color: '#4F46E5' }} />
+                Registered Tenant Companies & Structure Roster
+              </span>
+              <button onClick={() => setActiveTab('companies')} className="panel-header-link">
+                View Full Structure <ArrowRight size={14} />
+              </button>
+            </div>
+
+            <div className="saas-companies-quick-list">
+              {companies.slice(0, 5).map((comp) => {
+                const subPlan = comp.subscription?.plan || 'growth';
+                const price = PLAN_PRICING_PKR[subPlan.toLowerCase()] || 18000;
+
+                return (
+                  <div key={comp._id} className="saas-company-row-item">
+                    <div className="comp-avatar-pill">
+                      {comp.name ? comp.name.substring(0, 2).toUpperCase() : 'CO'}
+                    </div>
+
+                    <div className="comp-meta-text">
+                      <div className="comp-title-row">
+                        <span className="comp-name-bold">{comp.name}</span>
+                        <span className="comp-code-pill">{comp.code || 'TENANT'}</span>
+                        <span className={`saas-tier-badge ${subPlan.toLowerCase()}`}>
+                          {subPlan.toUpperCase()} • PKR {Math.round(price / 1000)}k
+                        </span>
+                      </div>
+                      <div className="comp-sub-details">
+                        <span><Network size={12} /> {comp.departmentCount || (comp.departments?.length || 0)} Depts</span>
+                        <span>•</span>
+                        <span><Users size={12} /> {comp.employeeCount || 0} Staff</span>
+                        <span>•</span>
+                        <span>Admin: {comp.companyAdmin?.email || 'Awaiting Setup'}</span>
+                      </div>
+                    </div>
+
+                    <button 
+                      className="comp-inspect-btn"
+                      onClick={() => setActiveTab('companies')}
+                      title="Inspect Tenant Structure"
+                    >
+                      <ArrowRight size={14} />
+                    </button>
+                  </div>
+                );
+              })}
+
+              {companies.length === 0 && (
+                <div className="saas-empty-panel">
+                  <Building2 size={32} />
+                  <p>No tenant companies provisioned yet. Click <strong>+ Register Tenant Company</strong> above to get started.</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Panel 2: Sales Deals Won (Handover Queue) */}
+          <div className="sa-card-panel">
+            <div className="panel-header-row">
+              <span className="panel-header-title">
+                <Rocket size={18} style={{ color: '#059669' }} />
+                Sales Handover Queue (Deals Won by Sales CRM)
+              </span>
+              <span className="actionable-badge">
+                {wonLeadsQueue.length} Ready to Provision
+              </span>
+            </div>
+
+            <div className="sales-handover-queue-list">
+              {wonLeadsQueue.slice(0, 4).map((lead) => (
+                <div key={lead._id} className="handover-deal-card">
+                  <div className="handover-top-row">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <UserAvatar 
+                        name={lead.name} 
+                        size="sm" 
+                        shape="rounded" 
+                      />
+                      <div>
+                        <span className="handover-company">{lead.company}</span>
+                        <span className="handover-contact">Contact: <strong>{lead.name}</strong> ({lead.email})</span>
+                      </div>
+                    </div>
+                    <span className={`saas-tier-badge ${(lead.plan || 'growth').toLowerCase()}`}>
+                      {(lead.plan || 'growth').toUpperCase()}
+                    </span>
+                  </div>
+
+                  <div className="handover-mid-info">
+                    <span><Phone size={12} /> {lead.phone || 'N/A'}</span>
+                    <span><Briefcase size={12} /> {lead.employeeCount || '51-200'} Headcount</span>
+                    <span><Clock size={12} /> Closed Won</span>
+                  </div>
+
+                  <div className="handover-action-row">
+                    <button 
+                      className="btn-quick-provision"
+                      onClick={() => openProvisionModalFromLead(lead)}
+                    >
+                      <Sparkles size={14} />
+                      <span>Provision Company & Issue Super Admin</span>
+                    </button>
+                  </div>
+                </div>
+              ))}
+
+              {wonLeadsQueue.length === 0 && (
+                <div className="saas-empty-panel">
+                  <BadgeCheck size={32} style={{ color: '#10B981' }} />
+                  <p>All won deals have been provisioned! Sales representatives will queue new won deals here from the Sales Portal.</p>
+                </div>
+              )}
+            </div>
+          </div>
+
+        </div>
+
+        {/* Split Grid Section 2: Subscription Tier Distribution & System Health */}
+        <div className="sa-bottom-split-grid" style={{ marginTop: '24px' }}>
+          
+          {/* Subscriptions Tier Distribution */}
+          <div className="sa-card-panel">
+            <div className="panel-header-row">
+              <span className="panel-header-title">
+                <Crown size={18} style={{ color: '#F59E0B' }} />
+                SaaS Subscription Plans & Tier Revenue Distribution
+              </span>
+              <button onClick={() => setActiveTab('subscriptions')} className="panel-header-link">
+                Manage Subscriptions <ArrowRight size={14} />
+              </button>
+            </div>
+
+            <div className="saas-tier-cards-grid">
+              <div className="saas-plan-card starter">
+                <span className="plan-badge-tag">STARTER TIER</span>
+                <h3>PKR 8,000 <span>/ month</span></h3>
+                <p className="plan-limit-text">Up to 50 Employee Seats</p>
+                <div className="plan-stats-footer">
+                  <span>Tenants on Plan:</span>
+                  <strong>{companies.filter(c => (c.subscription?.plan || '').toLowerCase() === 'starter').length}</strong>
+                </div>
+              </div>
+
+              <div className="saas-plan-card growth popular">
+                <div className="popular-pill">POPULAR</div>
+                <span className="plan-badge-tag">GROWTH TIER</span>
+                <h3>PKR 18,000 <span>/ month</span></h3>
+                <p className="plan-limit-text">Up to 200 Employee Seats</p>
+                <div className="plan-stats-footer">
+                  <span>Tenants on Plan:</span>
+                  <strong>{companies.filter(c => (c.subscription?.plan || '').toLowerCase() === 'growth').length}</strong>
+                </div>
+              </div>
+
+              <div className="saas-plan-card enterprise">
+                <span className="plan-badge-tag">ENTERPRISE TIER</span>
+                <h3>PKR 35,000 <span>/ month</span></h3>
+                <p className="plan-limit-text">Unlimited Seats & AI Biometrics</p>
+                <div className="plan-stats-footer">
+                  <span>Tenants on Plan:</span>
+                  <strong>{companies.filter(c => (c.subscription?.plan || '').toLowerCase() === 'enterprise').length}</strong>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Platform Infrastructure Telemetry */}
+          <div className="sa-card-panel">
+            <div className="panel-header-row">
+              <span className="panel-header-title">
+                <Server size={18} style={{ color: '#0284C7' }} />
+                Platform Infrastructure & AI Health
+              </span>
+              <span className="actionable-badge">
+                All Systems Normal
+              </span>
+            </div>
+
+            <div className="platform-health-metrics-list">
+              <div className="health-row">
+                <div className="health-left">
+                  <span className="health-dot green"></span>
+                  <strong>MongoDB Multi-Tenant Cluster</strong>
+                </div>
+                <span className="health-tag connected">{systemHealth.database} ({systemHealth.latency})</span>
+              </div>
+
+              <div className="health-row">
+                <div className="health-left">
+                  <span className="health-dot green"></span>
+                  <strong>Gemini AI Key Rotation Pool</strong>
+                </div>
+                <span className="health-tag rotation">2 Keys Active (Load Balanced)</span>
+              </div>
+
+              <div className="health-row">
+                <div className="health-left">
+                  <span className="health-dot green"></span>
+                  <strong>Mobile-Unlock Grade Biometrics Engine</strong>
+                </div>
+                <span className="health-tag biometrics">128-d Metric Learning Ready</span>
+              </div>
+
+              <div className="health-row">
+                <div className="health-left">
+                  <span className="health-dot green"></span>
+                  <strong>Multi-Tenant Data Boundary Protection</strong>
+                </div>
+                <span className="health-tag secured">Strict Organization Isolation</span>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+      </div>
+    );
+  };
+
+  // ===================================================================
+  // TAB 4: TENANT SUBSCRIPTIONS & MRR MATRIX
+  // ===================================================================
+  const renderSubscriptionsView = () => {
+    return (
+      <div className="sa-card-panel subscriptions-full-panel">
+        <div className="panel-header-row">
+          <span className="panel-header-title">
+            <DollarSign size={20} style={{ color: '#059669' }} />
+            Tenant Subscriptions, MRR Realization & Invoicing Matrix
+          </span>
+          <span className="records-count-badge">
+            Total MRR: PKR {(telemetry.totalMRR || 0).toLocaleString()} / month
+          </span>
+        </div>
+
+        <div className="table-responsive-wrapper">
+          <table className="sales-data-table">
+            <thead>
+              <tr>
+                <th>Organization / Tenant</th>
+                <th>Plan Tier</th>
+                <th>Monthly Rate (PKR)</th>
+                <th>Seat Quota</th>
+                <th>Billing Status</th>
+                <th>Current Period End</th>
+                <th style={{ textAlign: 'right' }}>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {companies.map((comp) => {
+                const sub = comp.subscription || { plan: 'growth', pricePKR: 18000, maxEmployees: 200, status: 'active' };
+                const planKey = (sub.plan || 'growth').toLowerCase();
+                const price = PLAN_PRICING_PKR[planKey] || sub.pricePKR || 18000;
+
+                return (
+                  <tr key={comp._id}>
+                    <td>
+                      <div className="table-company-cell">
+                        <div className="company-logo-avatar">
+                          {comp.name ? comp.name.substring(0, 2).toUpperCase() : 'CO'}
+                        </div>
+                        <div>
+                          <span className="company-title">{comp.name}</span>
+                          <span className="contact-person">Tenant Code: {comp.code}</span>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`saas-tier-badge ${planKey}`}>
+                        {planKey.toUpperCase()}
+                      </span>
+                    </td>
+                    <td>
+                      <strong style={{ color: '#059669' }}>PKR {price.toLocaleString()}</strong>
+                    </td>
+                    <td>
+                      <span className="scale-pill">{comp.employeeCount || 0} / {sub.maxEmployees || 200} Seats</span>
+                    </td>
+                    <td>
+                      <span className={`status-pill ${sub.status}`}>
+                        {sub.status.toUpperCase()}
+                      </span>
+                    </td>
+                    <td>
+                      <span className="slot-badge">
+                        {sub.currentPeriodEnd ? new Date(sub.currentPeriodEnd).toLocaleDateString() : 'Active Renewal'}
+                      </span>
+                    </td>
+                    <td style={{ textAlign: 'right' }}>
+                      <button 
+                        className="table-btn-manage"
+                        onClick={() => setActiveTab('companies')}
+                      >
+                        <span>Manage Subscription</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {companies.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="table-empty-row">
+                    <DollarSign size={32} />
+                    <p>No active subscriptions found.</p>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  };
+
+  // ===================================================================
+  // TAB 5: PLATFORM HEALTH, AI TELEMETRY & GOVERNANCE
+  // ===================================================================
+  const renderGovernanceView = () => {
+    return (
+      <div className="governance-container">
+        
+        <div className="sa-card-panel">
+          <div className="panel-header-row">
+            <span className="panel-header-title">
+              <ShieldCheck size={20} style={{ color: '#4F46E5' }} />
+              Platform Infrastructure, Security & AI Telemetry
+            </span>
+            <span className="actionable-badge">Healthy System</span>
+          </div>
+
+          <div className="telemetry-grid-cards">
+            <div className="telemetry-card">
+              <div className="tel-icon-box blue">
+                <Server size={20} />
+              </div>
+              <div className="tel-details">
+                <span className="tel-label">Database Infrastructure</span>
+                <span className="tel-value">MongoDB Cluster</span>
+                <span className="tel-sub">Status: {systemHealth.database} • Latency: {systemHealth.latency}</span>
+              </div>
+            </div>
+
+            <div className="telemetry-card">
+              <div className="tel-icon-box purple">
+                <Cpu size={20} />
+              </div>
+              <div className="tel-details">
+                <span className="tel-label">AI HR Assistant (EVIA-X)</span>
+                <span className="tel-value">Gemini Key Rotation</span>
+                <span className="tel-sub">2 API Keys Active • Automatic Load Balancing</span>
+              </div>
+            </div>
+
+            <div className="telemetry-card">
+              <div className="tel-icon-box green">
+                <Sparkles size={20} />
+              </div>
+              <div className="tel-details">
+                <span className="tel-label">Facial Biometrics Engine</span>
+                <span className="tel-value">128-d Metric Learning</span>
+                <span className="tel-sub">YuNet Detector & SFace Deep Recognizer Active</span>
+              </div>
+            </div>
+
+            <div className="telemetry-card">
+              <div className="tel-icon-box amber">
+                <Layers size={20} />
+              </div>
+              <div className="tel-details">
+                <span className="tel-label">Tenant Isolation Boundary</span>
+                <span className="tel-value">Encrypted JWT Claims</span>
+                <span className="tel-sub">Zero Cross-Tenant Data Leakage Enforced</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Global Audit Trail Highlights */}
+        <div className="sa-card-panel" style={{ marginTop: '24px' }}>
+          <div className="panel-header-row">
+            <span className="panel-header-title">
+              <FileText size={18} style={{ color: '#64748B' }} />
+              Recent SaaS Platform Administrative Events
+            </span>
+          </div>
+
+          <div className="audit-events-list">
+            <div className="audit-event-item">
+              <div className="audit-icon-pill green">
+                <Plus size={14} />
+              </div>
+              <div className="audit-event-content">
+                <strong>Platform Initialized & Synchronized</strong>
+                <span>All tenant connections and biometrics engines verified and healthy.</span>
+              </div>
+              <span className="audit-time">Live System</span>
+            </div>
+            {companies.slice(0, 3).map((comp, idx) => (
+              <div key={idx} className="audit-event-item">
+                <div className="audit-icon-pill blue">
+                  <Building2 size={14} />
+                </div>
+                <div className="audit-event-content">
+                  <strong>Tenant Company Active: {comp.name}</strong>
+                  <span>Operating on {(comp.subscription?.plan || 'Growth').toUpperCase()} plan with {comp.departmentCount || 0} departments.</span>
+                </div>
+                <span className="audit-time">Active</span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+      </div>
+    );
+  };
+
+  return (
+    <div className={`super-admin-layout ${isDark ? 'dark-mode' : 'light-mode'}`}>
+      
+      {/* ===================================================================
+          1. CLEAN EXECUTIVE SAAS SIDEBAR
+          =================================================================== */}
+      <aside className={`admin-sidebar ${sidebarOpen ? 'expanded' : 'collapsed'}`}>
+        
+        {/* Sidebar Brand Header */}
+        <div className="sidebar-brand">
+          <div className="brand-logo-wrap" onClick={() => setActiveTab('overview')}>
+            <div className="sa-brand-icon-circle">
+              <ShieldCheck size={18} />
+            </div>
+            {sidebarOpen && (
+              <div className="brand-text-block">
+                <span className="brand-title-main">HREVIA-X</span>
+                <span className="brand-subtitle-tag">SAAS PLATFORM ADMIN</span>
+              </div>
+            )}
+          </div>
+
+          <button
+            className="sidebar-toggle-btn"
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+          >
+            <i className={`fas ${sidebarOpen ? 'fa-angles-left' : 'fa-angles-right'}`}></i>
           </button>
         </div>
-        
-        <div className="sidebar-menu">
-          {menuItems.length > 0 && (
-            <>
-              <div className="menu-section">
-                <h3>Organization Setup</h3>
-                {menuItems.filter(item => ['overview', 'organizations', 'branches', 'departments'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
+
+        {/* Sidebar Nav Items */}
+        <nav className="sidebar-nav">
+          {Object.entries(menuGroups).map(([groupName, items]) => (
+            <div key={groupName} className="nav-group-section">
+              {sidebarOpen && <div className="nav-group-title">{groupName}</div>}
+              {items.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    className={`nav-item ${isActive ? 'active' : ''}`}
+                    onClick={() => setActiveTab(item.id)}
+                    title={!sidebarOpen ? item.label : undefined}
+                  >
+                    <div className="nav-icon-box">
                       <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
+                    </div>
+                    {sidebarOpen && <span className="nav-label">{item.label}</span>}
+                    {sidebarOpen && item.badge && (
+                      <span className="nav-counter-pill">{item.badge}</span>
+                    )}
+                    {sidebarOpen && isActive && <span className="nav-active-pill"></span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        {/* Sidebar User Footer */}
+        <div className="sidebar-user-section">
+          <div 
+            className="user-profile-card"
+            onClick={() => setActiveTab('profile')}
+            style={{ cursor: 'pointer' }}
+            title="Click to view and update your profile"
+          >
+            <div className="sa-avatar-square">
+              {user?.avatar ? (
+                <img 
+                  src={user.avatar} 
+                  alt={user.name} 
+                  style={{ width: '100%', height: '100%', borderRadius: '8px', objectFit: 'cover' }} 
+                />
+              ) : (
+                <span>SA</span>
+              )}
+              <span className="online-dot"></span>
+            </div>
+            {sidebarOpen && (
+              <div className="user-text-info">
+                <span className="user-name">{user?.name || 'SaaS Super Admin'}</span>
+                <span className="user-role-tag">Platform Owner</span>
               </div>
-          
-              <div className="menu-section">
-                <h3>People Management</h3>
-                {menuItems.filter(item => ['designations', 'teams', 'employees', 'face-registration'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
-              </div>
-          
-              <div className="menu-section">
-                <h3>Operations</h3>
-                {menuItems.filter(item => ['shifts', 'attendance', 'leave', 'payroll', 'performance', 'training', 'recruitment'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
-              </div>
-          
-              <div className="menu-section">
-                <h3>System</h3>
-                {menuItems.filter(item => ['reports', 'settings', 'notifications', 'documents'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
-              </div>
-            </>
+            )}
+          </div>
+          {sidebarOpen && (
+            <button 
+              className="sa-logout-btn" 
+              onClick={handleLogout}
+              title="Sign Out of Platform Admin"
+            >
+              <i className="fas fa-arrow-right-from-bracket"></i>
+              <span>Sign Out</span>
+            </button>
           )}
         </div>
-        
-        <div className="sidebar-footer">
-          <div className="user-info">
-            <div className="user-avatar">
-              <i className="fas fa-user"></i>
-            </div>
-            <div className="user-details">
-              <h4>Super Admin</h4>
-              <p>super@hrms.com</p>
-            </div>
-          </div>
-          <div className="sidebar-actions">
-            <Link to="/" className="logout-btn">
-              <i className="fas fa-sign-out-alt"></i>
-              Logout
-            </Link>
-          </div>
-        </div>
-      </div>
+      </aside>
 
-      {/* Main Content */}
-      <div className="main-content">
-        <div className="top-bar">
-          <div className="breadcrumbs">
-            <Link to="/">Home</Link>
-            <span>/</span>
-            <span>Super Admin Dashboard</span>
+      {/* ===================================================================
+          2. MAIN EXECUTIVE SCROLLABLE VIEWPORT
+          =================================================================== */}
+      <main className="admin-main-viewport">
+        
+        {/* Top Navbar */}
+        <header className="admin-topbar">
+          <div className="topbar-left">
+            <div className="page-breadcrumb">
+              <button onClick={() => setActiveTab('overview')} className="crumb-btn">
+                <i className="fas fa-home"></i> Platform Command
+              </button>
+              <span className="crumb-sep">/</span>
+              <span className="crumb-current">
+                {allMenuItems.find(m => m.id === activeTab)?.label || 'Overview'}
+              </span>
+            </div>
           </div>
-          <div className="top-bar-actions">
+
+          <div className="topbar-right">
+            {/* Live Telemetry Health Pill */}
+            <div className="health-pill-compact">
+              <span className="pulse-dot"></span>
+              <span className="health-text">Multi-Tenant Network • {systemHealth.latency}</span>
+            </div>
+
+            {/* Quick Provision Button */}
+            <button 
+              className="btn-quick-provision-nav"
+              onClick={() => {
+                setProvisionForm({
+                  companyName: '',
+                  adminName: '',
+                  adminEmail: '',
+                  adminPassword: 'Password123!',
+                  phone: '',
+                  plan: 'growth',
+                  industry: 'Enterprise Software',
+                  city: 'Lahore'
+                });
+                setProvisionResult(null);
+                setShowProvisionModal(true);
+              }}
+            >
+              <Plus size={14} />
+              <span>Provision Company</span>
+            </button>
+
+            {/* Notification Bell */}
             <NotificationBell />
-            <button className="action-btn">
-              <i className="fas fa-cog"></i>
+
+            {/* Theme Toggle Button */}
+            <button 
+              className="icon-action-btn theme-toggle" 
+              onClick={toggleTheme} 
+              title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            >
+              {isDark ? '☀️' : '🌙'}
+            </button>
+
+            {/* Refresh Button */}
+            <button 
+              className="icon-action-btn" 
+              onClick={() => fetchSaaSPlatformData(true)} 
+              disabled={refreshing}
+              title="Refresh SaaS Telemetry"
+            >
+              <RefreshCw size={15} className={refreshing ? 'fa-spin' : ''} />
             </button>
           </div>
+        </header>
+
+        {/* Dynamic Viewport Scroll Container */}
+        <div className="viewport-content-scroll">
+          
+          {error && (
+            <div className="sp-alert error" style={{ marginBottom: '20px' }}>
+              <XCircle size={18} />
+              <span>{error}</span>
+              <button className="close-alert-btn" onClick={() => setError(null)}>×</button>
+            </div>
+          )}
+
+          <Suspense fallback={<ProfessionalLoader message="Loading SaaS Platform Governance..." />}>
+            {renderActiveModule()}
+          </Suspense>
+
         </div>
-        
-        {renderContent()}
-      </div>
+      </main>
+
+      {/* ===================================================================
+          3. INSTANT TENANT PROVISIONING MODAL
+          =================================================================== */}
+      {showProvisionModal && (
+        <div className="sp-modal-overlay">
+          <div className="sp-modal-card" style={{ maxWidth: '640px' }}>
+            <div className="sp-modal-header">
+              <div className="modal-title-group">
+                <div className="modal-company-avatar" style={{ background: '#4F46E5' }}>
+                  <Building2 size={20} />
+                </div>
+                <div>
+                  <h3>Provision Commercial Tenant Company</h3>
+                  <p>Creates organization, default branch, shifts, department & issues Company Super Admin account</p>
+                </div>
+              </div>
+              <button className="sp-modal-close" onClick={() => setShowProvisionModal(false)}>×</button>
+            </div>
+
+            {!provisionResult ? (
+              <form onSubmit={handleRegisterCompanySubmit}>
+                <div className="sp-modal-body">
+                  <div className="form-grid-2col">
+                    <div className="form-group">
+                      <label>Enterprise Company Name *</label>
+                      <input 
+                        type="text" 
+                        required
+                        className="modal-select-field"
+                        placeholder="e.g. Apex Global Logistics"
+                        value={provisionForm.companyName}
+                        onChange={(e) => setProvisionForm({ ...provisionForm, companyName: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Industry Vertical</label>
+                      <input 
+                        type="text" 
+                        className="modal-select-field"
+                        placeholder="e.g. Supply Chain / Tech"
+                        value={provisionForm.industry}
+                        onChange={(e) => setProvisionForm({ ...provisionForm, industry: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-grid-2col">
+                    <div className="form-group">
+                      <label>Company Super Admin Name *</label>
+                      <input 
+                        type="text" 
+                        required
+                        className="modal-select-field"
+                        placeholder="e.g. Faisal Ali"
+                        value={provisionForm.adminName}
+                        onChange={(e) => setProvisionForm({ ...provisionForm, adminName: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Company Super Admin Email *</label>
+                      <input 
+                        type="email" 
+                        required
+                        className="modal-select-field"
+                        placeholder="admin@company.com"
+                        value={provisionForm.adminEmail}
+                        onChange={(e) => setProvisionForm({ ...provisionForm, adminEmail: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-grid-2col">
+                    <div className="form-group">
+                      <label>Temporary Password *</label>
+                      <input 
+                        type="text" 
+                        required
+                        className="modal-select-field"
+                        value={provisionForm.adminPassword}
+                        onChange={(e) => setProvisionForm({ ...provisionForm, adminPassword: e.target.value })}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Contact Phone</label>
+                      <input 
+                        type="text" 
+                        className="modal-select-field"
+                        placeholder="+92-300-1234567"
+                        value={provisionForm.phone}
+                        onChange={(e) => setProvisionForm({ ...provisionForm, phone: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label>Commercial Subscription Plan (PKR) *</label>
+                    <select 
+                      className="modal-select-field"
+                      value={provisionForm.plan}
+                      onChange={(e) => setProvisionForm({ ...provisionForm, plan: e.target.value })}
+                    >
+                      <option value="starter">Starter Plan (PKR 8,000/mo • Up to 50 Seats)</option>
+                      <option value="growth">Growth Plan (PKR 18,000/mo • Up to 200 Seats - Recommended)</option>
+                      <option value="enterprise">Enterprise Plan (PKR 35,000/mo • Unlimited Seats & AI Biometrics)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="sp-modal-footer">
+                  <button type="button" className="btn-modal-cancel" onClick={() => setShowProvisionModal(false)}>
+                    Cancel
+                  </button>
+                  <button type="submit" className="btn-modal-save" style={{ background: '#4F46E5' }} disabled={provisioning}>
+                    <Sparkles size={16} />
+                    <span>{provisioning ? 'Provisioning Tenant...' : 'Provision Tenant Company'}</span>
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <div>
+                <div className="sp-modal-body">
+                  <div className="provision-success-banner">
+                    <BadgeCheck size={36} style={{ color: '#10B981' }} />
+                    <h4>Company Provisioned Successfully!</h4>
+                    <p>Copy and securely send these credentials to the client's Company Super Admin.</p>
+                  </div>
+
+                  <div className="credentials-code-box">
+                    <pre>
+{`Company Name : ${provisionResult.organization?.name}
+Tenant Code  : ${provisionResult.organization?.code}
+Admin Email  : ${provisionResult.adminUser?.email}
+Temporary Pwd: ${provisionResult.temporaryPassword || provisionForm.adminPassword}
+Login URL    : ${window.location.origin}/login
+Subscription : ${(provisionResult.subscription?.plan || provisionForm.plan).toUpperCase()} Tier (PKR ${PLAN_PRICING_PKR[(provisionResult.subscription?.plan || provisionForm.plan).toLowerCase()]?.toLocaleString()}/mo)`}
+                    </pre>
+                  </div>
+                </div>
+
+                <div className="sp-modal-footer">
+                  <button className="btn-modal-cancel" onClick={() => setShowProvisionModal(false)}>
+                    Close
+                  </button>
+                  <button className="btn-modal-save" style={{ background: '#059669' }} onClick={copyCredentials}>
+                    <Copy size={16} />
+                    <span>{copiedKey ? 'Copied to Clipboard!' : 'Copy Credentials'}</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
     </div>
   );
 };

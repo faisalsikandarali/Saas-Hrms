@@ -8,6 +8,8 @@ import { departmentService } from '../services/departmentService';
 import { teamService } from '../services/teamService';
 import { designationService } from '../services/designationService';
 import { leaveService } from '../services/leaveService';
+import { faceService } from '../services/faceService';
+import UserAvatar from '../components/UserAvatar';
 import './EmployeeManagement.css';
 
 const EmployeeManagement = () => {
@@ -53,6 +55,14 @@ const EmployeeManagement = () => {
     attachment: null
   });
   const [leaveTypes, setLeaveTypes] = useState([]);
+  const [faceLinkModal, setFaceLinkModal] = useState({
+    open: false,
+    employee: null,
+    link: '',
+    copied: false,
+    loading: false,
+    error: ''
+  });
   const [formData, setFormData] = useState({
     employeeId: '',
     firstName: '',
@@ -100,8 +110,10 @@ const EmployeeManagement = () => {
   });
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    setMounted(true);
     fetchEmployees();
     fetchOrganizations();
     fetchBranches();
@@ -114,23 +126,36 @@ const EmployeeManagement = () => {
   const fetchLeaveTypes = async () => {
     try {
       const response = await leaveService.getAllLeaveTypes();
-      if (response.data.success) {
-        setLeaveTypes(response.data.data.leaveTypes || []);
+      console.log('Leave types response:', response);
+      if (response && response.data && response.data.success) {
+        setLeaveTypes(response.data.data.leaveTypes || response.data.data || []);
+      } else {
+        console.error('Invalid leave types response:', response);
+        setLeaveTypes([]);
       }
     } catch (err) {
-      console.error('Failed to fetch leave types');
+      console.error('Failed to fetch leave types:', err);
+      setLeaveTypes([]);
     }
   };
 
   const fetchEmployees = async () => {
     try {
       setLoading(true);
+      setError('');
       const response = await employeeService.getAll();
-      if (response.data.success) {
-        setEmployees(response.data.data.employees || []);
+      console.log('Employees response:', response);
+      if (response && response.data && response.data.success) {
+        setEmployees(response.data.data.employees || response.data.data || []);
+      } else {
+        console.error('Invalid response format:', response);
+        setEmployees([]);
+        setError('Invalid response from server');
       }
     } catch (err) {
-      setError('Failed to fetch employees');
+      console.error('Fetch employees error:', err);
+      setError('Failed to fetch employees: ' + (err.message || 'Unknown error'));
+      setEmployees([]);
     } finally {
       setLoading(false);
     }
@@ -139,11 +164,16 @@ const EmployeeManagement = () => {
   const fetchOrganizations = async () => {
     try {
       const response = await organizationService.getAll();
-      if (response.data.success) {
-        setOrganizations(response.data.data.organizations || []);
+      console.log('Organizations response:', response);
+      if (response && response.data && response.data.success) {
+        setOrganizations(response.data.data.organizations || response.data.data || []);
+      } else {
+        console.error('Invalid organizations response:', response);
+        setOrganizations([]);
       }
     } catch (err) {
-      console.error('Failed to fetch organizations');
+      console.error('Failed to fetch organizations:', err);
+      setOrganizations([]);
     }
   };
 
@@ -250,15 +280,27 @@ const EmployeeManagement = () => {
       if (editingEmployee) {
         await employeeService.update(editingEmployee._id, formData);
         setSuccess('Employee updated successfully');
+        setShowModal(false);
+        setEditingEmployee(null);
+        resetForm();
+        fetchEmployees();
       } else {
-        await employeeService.create(formData);
-        setSuccess('Employee created successfully');
+        const createRes = await employeeService.create(formData);
+        const createdEmp = createRes.data?.data?.employee || formData;
+        setSuccess('Employee created successfully!');
+        
+        setShowModal(false);
+        setEditingEmployee(null);
+        resetForm();
+        fetchEmployees();
+
+        // Automatically open the Face Enrollment Link modal for HR to copy and share!
+        if (createdEmp?.employeeId) {
+          setTimeout(() => {
+            handleGenerateFaceLink(createdEmp);
+          }, 350);
+        }
       }
-      
-      setShowModal(false);
-      setEditingEmployee(null);
-      resetForm();
-      fetchEmployees();
       
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
@@ -272,6 +314,7 @@ const EmployeeManagement = () => {
       employeeId: employee.employeeId || '',
       firstName: employee.firstName || '',
       lastName: employee.lastName || '',
+      profilePhoto: employee.profilePhoto || employee.user?.avatar || '',
       gender: employee.gender || 'male',
       dateOfBirth: employee.dateOfBirth ? employee.dateOfBirth.split('T')[0] : '',
       email: employee.email || '',
@@ -332,7 +375,7 @@ const EmployeeManagement = () => {
   const handleToggleStatus = async (id, currentStatus) => {
     try {
       const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
-      await employeeService.toggleStatus(id, { status: newStatus });
+      await employeeService.toggleStatus(id, newStatus);
       setSuccess('Employee status updated');
       fetchEmployees();
       setTimeout(() => setSuccess(''), 3000);
@@ -478,11 +521,55 @@ const EmployeeManagement = () => {
     setActiveTab('details');
   };
 
+  const handleGenerateFaceLink = async (emp) => {
+    if (!emp) return;
+    setFaceLinkModal({
+      open: true,
+      employee: emp,
+      link: '',
+      copied: false,
+      loading: true,
+      error: ''
+    });
+
+    try {
+      const res = await faceService.generateEnrollmentLink(emp.employeeId);
+      if (res.data?.success) {
+        setFaceLinkModal({
+          open: true,
+          employee: emp,
+          link: res.data.enrollmentUrl,
+          copied: false,
+          loading: false,
+          error: ''
+        });
+      } else {
+        setFaceLinkModal(prev => ({ ...prev, loading: false, error: 'Could not generate link' }));
+      }
+    } catch (err) {
+      setFaceLinkModal(prev => ({
+        ...prev,
+        loading: false,
+        error: err.response?.data?.error || 'Failed to generate enrollment link'
+      }));
+    }
+  };
+
+  const handleCopyFaceLink = () => {
+    if (!faceLinkModal.link) return;
+    navigator.clipboard.writeText(faceLinkModal.link);
+    setFaceLinkModal(prev => ({ ...prev, copied: true }));
+    setTimeout(() => {
+      setFaceLinkModal(prev => ({ ...prev, copied: false }));
+    }, 2500);
+  };
+
   const resetForm = () => {
     setFormData({
       employeeId: '',
       firstName: '',
       lastName: '',
+      profilePhoto: '',
       gender: 'male',
       dateOfBirth: '',
       email: '',
@@ -529,6 +616,10 @@ const EmployeeManagement = () => {
   const openModal = () => {
     resetForm();
     setEditingEmployee(null);
+    if (user?.organization) {
+      const userOrgId = typeof user.organization === 'object' ? user.organization._id : user.organization;
+      setFormData(prev => ({ ...prev, organization: userOrgId }));
+    }
     setShowModal(true);
   };
 
@@ -539,26 +630,31 @@ const EmployeeManagement = () => {
   };
 
   const getOrganizationName = (orgId) => {
+    if (orgId && typeof orgId === 'object' && orgId.name) return orgId.name;
     const org = organizations.find(o => o._id === orgId);
     return org ? org.name : 'Unknown';
   };
 
   const getBranchName = (branchId) => {
+    if (branchId && typeof branchId === 'object' && branchId.name) return branchId.name;
     const branch = branches.find(b => b._id === branchId);
     return branch ? branch.name : 'Unknown';
   };
 
   const getDepartmentName = (deptId) => {
+    if (deptId && typeof deptId === 'object' && deptId.name) return deptId.name;
     const dept = departments.find(d => d._id === deptId);
     return dept ? dept.name : 'Unknown';
   };
 
   const getTeamName = (teamId) => {
+    if (teamId && typeof teamId === 'object' && teamId.name) return teamId.name;
     const team = teams.find(t => t._id === teamId);
     return team ? team.name : 'None';
   };
 
   const getDesignationName = (desigId) => {
+    if (desigId && typeof desigId === 'object' && (desigId.title || desigId.name)) return desigId.title || desigId.name;
     const desig = designations.find(d => d._id === desigId);
     return desig ? desig.title : 'Unknown';
   };
@@ -587,12 +683,19 @@ const EmployeeManagement = () => {
   };
 
   const filteredEmployees = employees.filter(employee => {
+    const fName = employee.firstName || '';
+    const lName = employee.lastName || '';
+    const empCode = employee.employeeId || '';
+    const empEmail = employee.email || '';
+
     const matchesSearch = 
-      employee.firstName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      employee.lastName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      employee.employeeId.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      employee.email.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesDepartment = filterDepartment === 'all' || employee.department === filterDepartment;
+      fName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      lName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      empCode.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      empEmail.toLowerCase().includes(searchTerm.toLowerCase());
+      
+    const empDeptId = employee.department?._id || employee.department;
+    const matchesDepartment = filterDepartment === 'all' || empDeptId === filterDepartment;
     const matchesStatus = filterStatus === 'all' || employee.status === filterStatus;
     
     return matchesSearch && matchesDepartment && matchesStatus;
@@ -602,10 +705,13 @@ const EmployeeManagement = () => {
     total: employees.length,
     active: employees.filter(e => e.employmentStatus === 'active').length,
     onLeave: employees.filter(e => e.employmentStatus === 'on_leave').length,
-    totalDepartments: new Set(employees.map(e => e.department)).size
+    totalDepartments: new Set(employees.map(e => e.department?._id || e.department)).size
   };
 
-  if (user?.role !== 'super_admin' && user?.role !== 'hr_manager') {
+  const canManageEmployees = ['super_admin', 'company_admin', 'hr_manager'].includes(user?.role);
+  const canViewEmployees = ['super_admin', 'company_admin', 'hr_manager', 'dept_manager'].includes(user?.role);
+
+  if (!canViewEmployees) {
     return (
       <div className="access-denied">
         <i className="fas fa-lock"></i>
@@ -617,11 +723,6 @@ const EmployeeManagement = () => {
 
   return (
     <div className="employee-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
@@ -630,10 +731,12 @@ const EmployeeManagement = () => {
           </h1>
           <p>Manage employee records and information</p>
         </div>
-        <button className="btn-primary" onClick={openModal}>
-          <i className="fas fa-plus"></i>
-          Add Employee
-        </button>
+        {canManageEmployees && (
+          <button className="btn-primary" onClick={openModal}>
+            <i className="fas fa-plus"></i>
+            Add Employee
+          </button>
+        )}
       </div>
 
       {/* Statistics Cards */}
@@ -759,13 +862,12 @@ const EmployeeManagement = () => {
               <div key={employee._id} className="employee-card">
                 <div className="card-header">
                   <div className="employee-avatar">
-                    {employee.profilePhoto ? (
-                      <img src={employee.profilePhoto} alt={employee.firstName} />
-                    ) : (
-                      <div className="avatar-placeholder">
-                        {employee.firstName.charAt(0)}{employee.lastName.charAt(0)}
-                      </div>
-                    )}
+                    <UserAvatar
+                      src={employee.profilePhoto || employee.user?.avatar}
+                      name={`${employee.firstName} ${employee.lastName}`}
+                      size={54}
+                      shape="rounded"
+                    />
                   </div>
                   <div className="employee-info">
                     <h3>{employee.firstName} {employee.lastName}</h3>
@@ -778,6 +880,15 @@ const EmployeeManagement = () => {
                     >
                       {employee.status}
                     </span>
+                    {employee.biometricData?.isEnrolled ? (
+                      <span className="status-badge" style={{ backgroundColor: '#10b98120', color: '#10b981', marginLeft: '6px', fontSize: '0.72rem' }} title="Biometric Face Scan Enrolled">
+                        <i className="fas fa-check-circle" style={{ marginRight: '3px' }}></i> Face Active
+                      </span>
+                    ) : (
+                      <span className="status-badge" style={{ backgroundColor: '#f59e0b20', color: '#f59e0b', marginLeft: '6px', fontSize: '0.72rem' }} title="Face Scan Pending">
+                        <i className="fas fa-camera" style={{ marginRight: '3px' }}></i> Face Pending
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -831,6 +942,9 @@ const EmployeeManagement = () => {
                 </div>
 
                 <div className="card-footer">
+                  <button className="btn-icon" onClick={() => handleGenerateFaceLink(employee)} title="Generate Face Scan Link" style={{ color: '#0284c7' }}>
+                    <i className="fas fa-camera"></i>
+                  </button>
                   <button className="btn-icon" onClick={() => handleViewEmployee(employee)} title="View Details">
                     <i className="fas fa-eye"></i>
                   </button>
@@ -843,7 +957,7 @@ const EmployeeManagement = () => {
                   <button className="btn-icon" onClick={() => handleToggleStatus(employee._id, employee.status)} title="Toggle Status">
                     <i className="fas fa-power-off"></i>
                   </button>
-                  {user?.role === 'super_admin' && (
+                  {(user?.role === 'super_admin' || user?.role === 'company_admin') && (
                     <button className="btn-icon btn-danger" onClick={() => handleDelete(employee._id)} title="Delete">
                       <i className="fas fa-trash"></i>
                     </button>
@@ -855,13 +969,23 @@ const EmployeeManagement = () => {
         </div>
       ) : activeTab === 'details' && selectedEmployee && (
         <div className="employee-details">
-          <div className="details-header">
-            <button className="btn-secondary" onClick={() => { setActiveTab('list'); setSelectedEmployee(null); }}>
-              <i className="fas fa-arrow-left"></i>
-              Back to List
-            </button>
-            <h2>{selectedEmployee.firstName} {selectedEmployee.lastName}</h2>
-            <span className="employee-id">{selectedEmployee.employeeId}</span>
+          <div className="details-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '20px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+              <button className="btn-secondary" onClick={() => { setActiveTab('list'); setSelectedEmployee(null); }}>
+                <i className="fas fa-arrow-left"></i>
+                Back to List
+              </button>
+              <UserAvatar 
+                src={selectedEmployee.profilePhoto || selectedEmployee.user?.avatar}
+                name={`${selectedEmployee.firstName} ${selectedEmployee.lastName}`}
+                size={64}
+                shape="rounded"
+              />
+              <div>
+                <h2 style={{ margin: 0 }}>{selectedEmployee.firstName} {selectedEmployee.lastName}</h2>
+                <span className="employee-id">{selectedEmployee.employeeId}</span>
+              </div>
+            </div>
           </div>
 
           <div className="details-content">
@@ -970,6 +1094,17 @@ const EmployeeManagement = () => {
                     ))}
                   </select>
                 </div>
+                <div className="action-group" style={{ width: '100%', marginTop: '0.5rem' }}>
+                  <button 
+                    type="button"
+                    className="btn-primary" 
+                    onClick={() => handleGenerateFaceLink(selectedEmployee)}
+                    style={{ background: 'linear-gradient(135deg, #0284c7 0%, #4f46e5 100%)', display: 'flex', alignItems: 'center', gap: '8px', padding: '0.65rem 1.25rem' }}
+                  >
+                    <i className="fas fa-camera"></i>
+                    Generate Face Scan Link
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -990,6 +1125,40 @@ const EmployeeManagement = () => {
             <form onSubmit={handleSubmit} className="modal-body">
               <div className="form-section">
                 <h3>Basic Information</h3>
+                <div className="form-group" style={{ marginBottom: '16px' }}>
+                  <label>Profile Photo</label>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginTop: '6px' }}>
+                    <UserAvatar 
+                      src={formData.profilePhoto} 
+                      name={`${formData.firstName} ${formData.lastName}`} 
+                      size={54} 
+                      shape="rounded" 
+                    />
+                    <div>
+                      <input 
+                        type="file" 
+                        accept="image/*" 
+                        onChange={(e) => {
+                          const file = e.target.files[0];
+                          if (file) {
+                            if (file.size > 5 * 1024 * 1024) {
+                              setError('Photo size must be under 5MB');
+                              return;
+                            }
+                            const reader = new FileReader();
+                            reader.onloadend = () => {
+                              setFormData(prev => ({ ...prev, profilePhoto: reader.result }));
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                      />
+                      <span style={{ display: 'block', fontSize: '11px', color: '#64748B', marginTop: '4px' }}>
+                        PNG, JPG or WebP (Will be displayed across attendance, payroll & reviews)
+                      </span>
+                    </div>
+                  </div>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
                     <label>Employee ID *</label>
@@ -1190,7 +1359,7 @@ const EmployeeManagement = () => {
                     <label>Branch *</label>
                     <select name="branch" value={formData.branch} onChange={handleInputChange} required>
                       <option value="">Select Branch</option>
-                      {branches.filter(b => !formData.organization || b.organization === formData.organization).map(branch => (
+                      {branches.filter(b => !formData.organization || (b.organization?._id || b.organization) === formData.organization).map(branch => (
                         <option key={branch._id} value={branch._id}>{branch.name}</option>
                       ))}
                     </select>
@@ -1201,7 +1370,7 @@ const EmployeeManagement = () => {
                     <label>Department *</label>
                     <select name="department" value={formData.department} onChange={handleInputChange} required>
                       <option value="">Select Department</option>
-                      {departments.filter(d => !formData.organization || d.organization === formData.organization).map(dept => (
+                      {departments.filter(d => !formData.organization || (d.organization?._id || d.organization) === formData.organization).map(dept => (
                         <option key={dept._id} value={dept._id}>{dept.name}</option>
                       ))}
                     </select>
@@ -1210,7 +1379,7 @@ const EmployeeManagement = () => {
                     <label>Designation *</label>
                     <select name="designation" value={formData.designation} onChange={handleInputChange} required>
                       <option value="">Select Designation</option>
-                      {designations.filter(d => !formData.organization || d.organization === formData.organization).map(desig => (
+                      {designations.filter(d => !formData.organization || (d.organization?._id || d.organization) === formData.organization).map(desig => (
                         <option key={desig._id} value={desig._id}>{desig.title}</option>
                       ))}
                     </select>
@@ -1221,7 +1390,7 @@ const EmployeeManagement = () => {
                     <label>Team</label>
                     <select name="team" value={formData.team} onChange={handleInputChange}>
                       <option value="">No Team</option>
-                      {teams.filter(t => !formData.organization || t.organization === formData.organization).map(team => (
+                      {teams.filter(t => !formData.organization || (t.organization?._id || t.organization) === formData.organization).map(team => (
                         <option key={team._id} value={team._id}>{team.name}</option>
                       ))}
                     </select>
@@ -1620,6 +1789,91 @@ const EmployeeManagement = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+      {/* Face Enrollment Link Modal */}
+      {faceLinkModal.open && (
+        <div className="modal-overlay" onClick={() => setFaceLinkModal(prev => ({ ...prev, open: false }))}>
+          <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '580px' }}>
+            <div className="modal-header" style={{ borderBottom: '1px solid #e2e8f0' }}>
+              <h2>
+                <i className="fas fa-camera" style={{ color: '#0284c7', marginRight: '8px' }}></i>
+                Self-Service Face Scan Link
+              </h2>
+              <button className="btn-close" onClick={() => setFaceLinkModal(prev => ({ ...prev, open: false }))}>
+                <i className="fas fa-times"></i>
+              </button>
+            </div>
+
+            <div className="modal-body" style={{ padding: '1.5rem' }}>
+              {faceLinkModal.loading ? (
+                <div style={{ textAlign: 'center', padding: '2rem 1rem' }}>
+                  <i className="fas fa-spinner fa-spin fa-2x" style={{ color: '#0284c7', marginBottom: '12px' }}></i>
+                  <p>Generating cryptographically signed biometric enrollment link...</p>
+                </div>
+              ) : faceLinkModal.error ? (
+                <div style={{ background: '#fee2e2', border: '1px solid #f87171', color: '#b91c1c', padding: '1rem', borderRadius: '8px' }}>
+                  <i className="fas fa-exclamation-triangle" style={{ marginRight: '6px' }}></i>
+                  {faceLinkModal.error}
+                </div>
+              ) : (
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px', background: '#f8fafc', padding: '1rem', borderRadius: '10px', marginBottom: '1.25rem', border: '1px solid #e2e8f0' }}>
+                    <div style={{ width: '48px', height: '48px', borderRadius: '50%', background: 'linear-gradient(135deg, #0284c7, #4f46e5)', color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '1.2rem' }}>
+                      {faceLinkModal.employee?.firstName?.charAt(0)}
+                    </div>
+                    <div>
+                      <h4 style={{ margin: 0, fontSize: '1.1rem', color: '#0f172a' }}>
+                        {faceLinkModal.employee?.firstName} {faceLinkModal.employee?.lastName}
+                      </h4>
+                      <p style={{ margin: '2px 0 0 0', fontSize: '0.85rem', color: '#64748b' }}>
+                        ID: <strong>{faceLinkModal.employee?.employeeId}</strong> • {getDepartmentName(faceLinkModal.employee?.department)}
+                      </p>
+                    </div>
+                  </div>
+
+                  <p style={{ fontSize: '0.9rem', color: '#475569', lineHeight: '1.5', marginBottom: '1rem' }}>
+                    Send this unique self-enrollment link to the employee via <strong>WhatsApp, SMS, or Email</strong>. The employee opens it on their phone camera or computer, captures their 3-angle face scan, and is instantly activated for contactless attendance.
+                  </p>
+
+                  <div style={{ display: 'flex', gap: '8px', marginBottom: '1rem' }}>
+                    <input
+                      type="text"
+                      readOnly
+                      value={faceLinkModal.link}
+                      style={{ flex: 1, padding: '0.75rem', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#fff', fontSize: '0.88rem', color: '#0f172a' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={handleCopyFaceLink}
+                      style={{ whiteSpace: 'nowrap', display: 'flex', alignItems: 'center', gap: '6px', background: faceLinkModal.copied ? '#10b981' : '#0284c7' }}
+                    >
+                      <i className={faceLinkModal.copied ? 'fas fa-check' : 'fas fa-copy'}></i>
+                      {faceLinkModal.copied ? 'Copied!' : 'Copy Link'}
+                    </button>
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '1.25rem', paddingTop: '1rem', borderTop: '1px solid #e2e8f0' }}>
+                    <span style={{ fontSize: '0.8rem', color: '#64748b' }}>
+                      <i className="fas fa-shield-alt" style={{ color: '#10b981', marginRight: '4px' }}></i>
+                      Valid for 7 days • TLS 1.3 Protected
+                    </span>
+                    <a
+                      href={faceLinkModal.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn-secondary"
+                      style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.85rem' }}
+                    >
+                      <i className="fas fa-external-link-alt"></i>
+                      Open Scanner Now
+                    </a>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

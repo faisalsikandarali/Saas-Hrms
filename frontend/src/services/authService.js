@@ -14,5 +14,11 @@ export const authService = {
   
   getCurrentUser: () => nodeApi.get('/api/auth/me'),
   
+  getProfile: () => nodeApi.get('/api/auth/profile'),
+  
+  updateProfile: (profileData) => nodeApi.patch('/api/auth/profile', profileData),
+  
+  changePassword: (passwordData) => nodeApi.post('/api/auth/change-password', passwordData),
+  
   logout: () => nodeApi.post('/api/auth/logout')
 }

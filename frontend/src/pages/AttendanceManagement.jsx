@@ -5,6 +5,7 @@ import { attendanceService } from '../services/attendanceService';
 import { employeeService } from '../services/employeeService';
 import { shiftService } from '../services/shiftService';
 import { pdfService } from '../services/pdfService';
+import FaceAttendanceSideDrawer from '../components/FaceAttendanceSideDrawer';
 import './AttendanceManagement.css';
 
 const AttendanceManagement = () => {
@@ -16,6 +17,8 @@ const AttendanceManagement = () => {
   const [showModal, setShowModal] = useState(false);
   const [modalType, setModalType] = useState('checkin'); // checkin, checkout, break, correction
   const [selectedRecord, setSelectedRecord] = useState(null);
+  const [showFaceDrawer, setShowFaceDrawer] = useState(false);
+  const [faceAction, setFaceAction] = useState('check_in');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterDate, setFilterDate] = useState('');
@@ -202,6 +205,11 @@ const AttendanceManagement = () => {
   };
 
   const openModal = (type, record = null) => {
+    if ((type === 'checkin' || type === 'checkout') && user?.role === 'employee') {
+      setFaceAction(type === 'checkout' ? 'check_out' : 'check_in');
+      setShowFaceDrawer(true);
+      return;
+    }
     setModalType(type);
     setSelectedRecord(record);
     if (record) {
@@ -220,14 +228,64 @@ const AttendanceManagement = () => {
     resetForm();
   };
 
-  const getEmployeeName = (empId) => {
-    const emp = employees.find(e => e._id === empId);
-    return emp ? `${emp.firstName} ${emp.lastName}` : 'Unknown';
+  const getEmployeeName = (emp) => {
+    if (!emp) return 'Employee';
+    if (typeof emp === 'object') {
+      if (emp.fullName && emp.fullName !== 'Unknown') return emp.fullName;
+      if (emp.firstName || emp.lastName) {
+        const full = `${emp.firstName || ''} ${emp.lastName || ''}`.trim();
+        if (full) return full;
+      }
+      if (emp.name && emp.name !== 'Unknown') return emp.name;
+      if (emp.email) return emp.email.split('@')[0];
+      if (emp.employeeId) return `Employee (${emp.employeeId})`;
+      const id = emp._id || emp.id;
+      if (id) {
+        const found = employees.find(e => (e._id === id || e.id === id));
+        if (found) return found.fullName || `${found.firstName} ${found.lastName}`.trim();
+      }
+      return 'Employee';
+    }
+    const found = employees.find(e => (e._id === emp || e.id === emp));
+    if (found) return found.fullName || `${found.firstName} ${found.lastName}`.trim();
+    return typeof emp === 'string' && emp.length < 24 ? emp : 'Employee';
   };
 
-  const getShiftName = (shiftId) => {
-    const shift = shifts.find(s => s._id === shiftId);
-    return shift ? shift.name : 'Unknown';
+  const getShiftName = (shift) => {
+    if (!shift) return 'Morning Shift';
+    if (typeof shift === 'object') {
+      if (shift.name && shift.name !== 'Unknown') return shift.name;
+      if (shift.code) return shift.code;
+      const id = shift._id || shift.id;
+      if (id) {
+        const found = shifts.find(s => (s._id === id || s.id === id));
+        if (found) return found.name;
+      }
+      return 'Morning Shift';
+    }
+    const found = shifts.find(s => (s._id === shift || s.id === shift));
+    return found ? found.name : 'Morning Shift';
+  };
+
+  const formatWorkingHours = (record) => {
+    if (!record) return '0.0h';
+    if (record.checkIn?.time && record.checkOut?.time) {
+      const diffMs = Math.max(0, new Date(record.checkOut.time) - new Date(record.checkIn.time));
+      const diffMins = Math.max(1, Math.round(diffMs / 60000));
+      if (diffMins < 60) {
+        return `${diffMins} min`;
+      }
+      const h = (diffMins / 60).toFixed(1);
+      return `${h}h`;
+    }
+    if (record.workingHours?.actual && record.workingHours.actual > 0) {
+      if (record.workingHours.actual < 0.1) {
+        const mins = Math.max(1, Math.round(record.workingHours.actual * 60));
+        return `${mins} min`;
+      }
+      return `${record.workingHours.actual.toFixed(1)}h`;
+    }
+    return '0.0h';
   };
 
   const getStatusColor = (status) => {
@@ -292,18 +350,39 @@ const AttendanceManagement = () => {
           <p>Track employee attendance and working hours</p>
         </div>
         <div className="header-actions">
-          <button className="btn-primary" onClick={handleDownloadAttendancePDF}>
+          <button 
+            className="btn-primary" 
+            onClick={() => {
+              setFaceAction('check_in');
+              setShowFaceDrawer(true);
+            }} 
+            title="Instant Contactless Real-Time Face Check-In"
+          >
+            <i className="fas fa-camera"></i>
+            <span>Face Check-In</span>
+          </button>
+          <button 
+            className="btn-secondary" 
+            onClick={() => {
+              setFaceAction('check_out');
+              setShowFaceDrawer(true);
+            }} 
+            title="Instant Contactless Real-Time Face Check-Out"
+            style={{ background: '#ef4444', color: '#fff', borderColor: '#ef4444' }}
+          >
+            <i className="fas fa-camera"></i>
+            <span>Face Check-Out</span>
+          </button>
+          <button className="btn-secondary" onClick={handleDownloadAttendancePDF}>
             <i className="fas fa-file-pdf"></i>
             Download Report
           </button>
-          <button className="btn-primary" onClick={() => openModal('checkin')}>
-            <i className="fas fa-sign-in-alt"></i>
-            Check In
-          </button>
-          <button className="btn-secondary" onClick={() => openModal('checkout')}>
-            <i className="fas fa-sign-out-alt"></i>
-            Check Out
-          </button>
+          {user?.role !== 'employee' && (
+            <button className="btn-secondary" onClick={() => openModal('correction')}>
+              <i className="fas fa-edit"></i>
+              Correction / Override
+            </button>
+          )}
         </div>
       </div>
 
@@ -422,7 +501,16 @@ const AttendanceManagement = () => {
                     <td>
                       <div className="employee-cell">
                         <div className="employee-avatar">
-                          {record.employee?.firstName?.charAt(0)}{record.employee?.lastName?.charAt(0)}
+                          {(() => {
+                            const empObj = typeof record.employee === 'object' ? record.employee : employees.find(e => e._id === record.employee);
+                            if (empObj?.firstName && empObj?.lastName) {
+                              return `${empObj.firstName.charAt(0)}${empObj.lastName.charAt(0)}`.toUpperCase();
+                            }
+                            const name = getEmployeeName(record.employee);
+                            const parts = name.split(' ').filter(Boolean);
+                            if (parts.length >= 2) return `${parts[0].charAt(0)}${parts[1].charAt(0)}`.toUpperCase();
+                            return name.slice(0, 2).toUpperCase() || 'EM';
+                          })()}
                         </div>
                         <span>{getEmployeeName(record.employee)}</span>
                       </div>
@@ -437,19 +525,38 @@ const AttendanceManagement = () => {
                     </td>
                     <td>
                       <div className="hours-display">
-                        <span>{record.workingHours?.actual?.toFixed(1) || 0}h</span>
+                        <span style={{ fontWeight: 600 }}>{formatWorkingHours(record)}</span>
                         {record.overtime?.totalMinutes > 0 && (
                           <span className="overtime-badge">+{Math.round(record.overtime.totalMinutes / 60)}h OT</span>
                         )}
                       </div>
                     </td>
                     <td>
-                      <span 
-                        className="status-badge" 
-                        style={{ backgroundColor: `${getStatusColor(record.status)}20`, color: getStatusColor(record.status) }}
-                      >
-                        {getStatusLabel(record.status)}
-                      </span>
+                      {record.checkOut?.time ? (
+                        <span 
+                          className="status-badge" 
+                          style={{ 
+                            backgroundColor: '#10b98120', 
+                            color: '#059669', 
+                            border: '1px solid #10b98140',
+                            fontWeight: 700,
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '5px'
+                          }}
+                          title={`Completed shift. Checked out at ${new Date(record.checkOut.time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+                        >
+                          <i className="fas fa-check-circle" style={{ fontSize: '11px' }}></i>
+                          {record.lateArrival?.isLate ? 'Checked Out (Late)' : 'Checked Out'}
+                        </span>
+                      ) : (
+                        <span 
+                          className="status-badge" 
+                          style={{ backgroundColor: `${getStatusColor(record.status)}20`, color: getStatusColor(record.status) }}
+                        >
+                          {getStatusLabel(record.status)}
+                        </span>
+                      )}
                     </td>
                     <td>
                       <div className="action-buttons">
@@ -589,6 +696,17 @@ const AttendanceManagement = () => {
           </div>
         </div>
       )}
+
+      {/* Real-Time Biometric Face Attendance Side Drawer */}
+      <FaceAttendanceSideDrawer
+        isOpen={showFaceDrawer}
+        onClose={() => setShowFaceDrawer(false)}
+        targetEmployeeId={user?.role === 'employee' ? user?.employeeId : null}
+        targetEmployeeName={user?.role === 'employee' ? user?.name : null}
+        intendedAction={faceAction}
+        autoCloseOnSuccess={true}
+        onAttendanceLogged={fetchAttendanceRecords}
+      />
     </div>
   );
 };

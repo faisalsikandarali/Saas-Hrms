@@ -22,7 +22,7 @@ const documentSchema = new mongoose.Schema({
   module: {
     type: String,
     required: true,
-    enum: ['employee', 'recruitment', 'training', 'payroll', 'leave', 'general'],
+    enum: ['employee', 'payroll', 'leave', 'general'],
     index: true
   },
   referenceId: {
@@ -42,7 +42,6 @@ const documentSchema = new mongoose.Schema({
       'cover_letter',
       'leave_document',
       'payroll_document',
-      'training_certificate',
       'payslip',
       'other'
     ],

@@ -1,0 +1,662 @@
+<!DOCTYPE html>
+<html lang="ur-PK">
+<head>
+    <meta charset="UTF-8">
+    <title>HREVIA-X FYP Viva & Defense Master Guide</title>
+    <style>
+        @page {
+            size: A4;
+            margin: 18mm 15mm 18mm 15mm;
+            @top-right {
+                content: "HREVIA-X FYP Defense Guide";
+                font-size: 9pt;
+                color: #64748b;
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            }
+            @bottom-left {
+                content: "Final Year Project (8th Semester) • Commercial Multi-Tenant SaaS HRMS";
+                font-size: 8.5pt;
+                color: #94a3b8;
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            }
+            @bottom-right {
+                content: "Page " counter(page);
+                font-size: 9pt;
+                font-weight: bold;
+                color: #4f46e5;
+                font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            }
+        }
+
+        * {
+            box-sizing: border-box;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+        }
+
+        body {
+            font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+            font-size: 10.5pt;
+            line-height: 1.55;
+            color: #1e293b;
+            background: #ffffff;
+            margin: 0;
+            padding: 0;
+        }
+
+        /* Header Hero Banner */
+        .hero-banner {
+            background: linear-gradient(135deg, #1e1b4b 0%, #312e81 40%, #4338ca 100%);
+            color: #ffffff;
+            padding: 24px 28px;
+            border-radius: 12px;
+            margin-bottom: 25px;
+            box-shadow: 0 4px 15px rgba(49, 46, 129, 0.15);
+            border-left: 6px solid #6366f1;
+        }
+
+        .hero-banner h1 {
+            margin: 0 0 6px 0;
+            font-size: 22pt;
+            font-weight: 800;
+            letter-spacing: -0.5px;
+            color: #ffffff;
+        }
+
+        .hero-banner h3 {
+            margin: 0 0 14px 0;
+            font-size: 12pt;
+            font-weight: 500;
+            color: #c7d2fe;
+        }
+
+        .badge-row {
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
+        .hero-pill {
+            display: inline-block;
+            background: rgba(255, 255, 255, 0.15);
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 8.5pt;
+            font-weight: 600;
+            color: #ffffff;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* Headings */
+        h1, h2, h3, h4 {
+            color: #0f172a;
+            font-weight: 700;
+            page-break-after: avoid;
+        }
+
+        h2 {
+            font-size: 14.5pt;
+            border-bottom: 2px solid #e2e8f0;
+            padding-bottom: 6px;
+            margin-top: 24px;
+            margin-bottom: 14px;
+            color: #312e81;
+            display: flex;
+            align-items: center;
+        }
+
+        h3 {
+            font-size: 12pt;
+            color: #1e293b;
+            margin-top: 16px;
+            margin-bottom: 8px;
+        }
+
+        h4 {
+            font-size: 11pt;
+            color: #4338ca;
+            margin-top: 12px;
+            margin-bottom: 6px;
+        }
+
+        p {
+            margin: 0 0 10px 0;
+        }
+
+        ul, ol {
+            margin: 0 0 12px 0;
+            padding-left: 22px;
+        }
+
+        li {
+            margin-bottom: 5px;
+        }
+
+        strong {
+            color: #0f172a;
+        }
+
+        /* Blockquotes / Examiner Q&A Callouts */
+        blockquote {
+            margin: 10px 0 14px 0;
+            padding: 12px 16px;
+            background: #f8fafc;
+            border-left: 4px solid #4f46e5;
+            border-radius: 0 8px 8px 0;
+            color: #1e293b;
+            font-size: 10pt;
+            page-break-inside: avoid;
+        }
+
+        blockquote p {
+            margin: 0;
+        }
+
+        blockquote strong {
+            color: #312e81;
+        }
+
+        /* Code / Monospace */
+        code {
+            font-family: 'Consolas', 'Courier New', monospace;
+            background: #f1f5f9;
+            color: #0f172a;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 9.5pt;
+            border: 1px solid #e2e8f0;
+        }
+
+        pre {
+            background: #0f172a;
+            color: #f8fafc;
+            padding: 12px 16px;
+            border-radius: 8px;
+            font-size: 9.5pt;
+            overflow-x: auto;
+            margin: 10px 0;
+            page-break-inside: avoid;
+        }
+
+        pre code {
+            background: transparent;
+            color: inherit;
+            padding: 0;
+            border: none;
+        }
+
+        /* Tables */
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 14px 0 18px 0;
+            font-size: 9.5pt;
+            page-break-inside: avoid;
+            box-shadow: 0 1px 3px rgba(0,0,0,0.05);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        th, td {
+            padding: 8px 12px;
+            border: 1px solid #cbd5e1;
+            text-align: left;
+            vertical-align: middle;
+        }
+
+        th {
+            background: #312e81;
+            color: #ffffff;
+            font-weight: 600;
+            text-transform: uppercase;
+            font-size: 8.5pt;
+            letter-spacing: 0.5px;
+        }
+
+        tr:nth-child(even) {
+            background: #f8fafc;
+        }
+
+        tr:hover {
+            background: #f1f5f9;
+        }
+
+        /* Horizontal rule */
+        hr {
+            border: none;
+            border-top: 1px dashed #cbd5e1;
+            margin: 20px 0;
+        }
+
+        /* Checklist / Icons */
+        .check-pill {
+            background: #dcfce7;
+            color: #15803d;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 8.5pt;
+        }
+
+        .cross-pill {
+            background: #fee2e2;
+            color: #b91c1c;
+            padding: 2px 8px;
+            border-radius: 999px;
+            font-weight: 600;
+            font-size: 8.5pt;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="hero-banner">
+        <h1>HREVIA-X — Viva & Defense Master Guide</h1>
+        <h3>Enterprise Multi-Tenant SaaS HRMS with AI Face Biometrics & Sales CRM</h3>
+        <div class="badge-row">
+            <span class="hero-pill">Final Year Project (8th Semester)</span>
+            <span class="hero-pill">Academic Defense Notes</span>
+            <span class="hero-pill">Production SaaS 2.0</span>
+            <span class="hero-pill">EVIA-X AI Assistant</span>
+        </div>
+    </div>
+
+    <h1>HREVIA-X — FYP Viva &amp; Defense Tayari Guide (Asaan Roman Urdu)</h1>
+<h3>Final Year Project (8th Semester) — Easy Memorization Notes</h3>
+<hr />
+<h2>📑 Feharist (Table of Contents)</h2>
+<ol>
+<li><a href="#1-project-ka-asaan-intro">Project Ka Asaan Intro (1 Minute Ki Elevator Pitch)</a></li>
+<li><a href="#2-hrevia-x-naam-kyun-rakha">HREVIA-X Naam Kyun Rakha?</a></li>
+<li><a href="#3-ye-baqi-softwares-se-alag-kyun-hai">Ye Baqi Softwares Se Alag Kyun Hai? (USP)</a></li>
+<li><a href="#4-4-main-roles-kon-hain-aur-wo-kya-karte-hain">4 Main Roles Kon Hain Aur Wo Kya Karte Hain?</a></li>
+<li><a href="#5-tamam-10-modules-aur-unka-asaan-kaam">Tamam 10 Modules Aur Unka Asaan Kaam</a></li>
+<li><a href="#6-practical-operations-attendance-leave-salary-aur-edit-permissions">Practical Operations: Attendance, Leave, Salary Aur Edit Permissions Ka Pura Scene</a></li>
+<li><a href="#7-ai-face-biometrics-kaise-kaam-karta-hai">AI Face Biometrics Kaise Kaam Karta Hai? (Anti-Spoofing)</a></li>
+<li><a href="#8-security--multi-tenancy">Security &amp; Multi-Tenancy (Data Chori Ya Mix Kyun Nahi Hota?)</a></li>
+<li><a href="#9-business--sales-model">Business &amp; Sales Model (Kon Khareedega Aur Paisa Kaise Banega?)</a></li>
+<li><a href="#10-examiner-ke-6-mushkil-sawalaat">Examiner Ke 6 Mushkil Sawalaat Aur Unke Pakkey Jawabaat</a></li>
+<li><a href="#11-future-scope">Future Scope (Agley 6 Mahine Ka Plan)</a></li>
+</ol>
+<hr />
+<h2>1. Project Ka Asaan Intro</h2>
+<h3>Examiner Poochay: "Bhai aapka project kya hai? Explain karo."</h3>
+<blockquote>
+<p><strong>Aapka seedha aur confident jawab:</strong><br />
+"Sir, humara project <strong>HREVIA-X</strong> ek multi-tenant commercial SaaS HRMS software hai. Multi-tenant ka matlab yeh hai ke ek hi software instance par multiple alag alag companies (clients) apna pura HR operate kar sakti hain, aur kisi bhi company ka data doosri company ko show nahi hota.<br />
+Isme humne B2B sales pipeline se lekar 1-click company onboarding, camera se AI facial biometric attendance, shift scheduling, leave approval portal, automated monthly payroll generation, aur employee self-service dashboards banaye hain."</p>
+</blockquote>
+<hr />
+<h2>2. HREVIA-X Naam Kyun Rakha?</h2>
+<h3>Examiner Poochay: "Ye HREVIA-X naam kahan se aya? Iska matlab kya hai?"</h3>
+<ul>
+<li><strong>HR:</strong> Human Resources (Staff aur mulazmeen ka nizam).</li>
+<li><strong>EV:</strong> <strong>Evolution</strong> (Purane paper aur register wale HR se modern cloud automation ki taraf safar).</li>
+<li><strong>I:</strong> <strong>Intelligence</strong> (AI Face recognition aur smart salary calculations).</li>
+<li><strong>A:</strong> <strong>Architecture / Automation</strong> (Mazboot aur scalable software design).</li>
+<li><strong>-X:</strong> <strong>Next-Gen / Extended Platform</strong> (Iska matlab hai humara built-in AI assistant <strong>EVIA-X</strong> jo system mein har jagah madad karta hai).</li>
+</ul>
+<hr />
+<h2>3. Ye Baqi Softwares Se Alag Kyun Hai? (USP)</h2>
+<h3>Examiner Poochay: "Market mein to SAP, BambooHR, aur fingerprint wali machines pehle se hain, aapka software alag kyun hai?"</h3>
+<ol>
+<li><strong>No Machine Required (Zero Hardware Cost):</strong> Fingerprint wali machine 40-50 hazar ki aati hai, kharab hoti hai, aur unglio ke nishan ghisne par kaam nahi karti. Humare software mein sirf laptop/mobile ke camera se AI face recognition hoti hai.</li>
+<li><strong>Buddy-Punching Khatam:</strong> Card swipe mein dost ek doosre ka card swipe kar dete the. AI Face attendance mein jab tak banda khud camera ke samne nahi aayega, attendance lag hi nahi sakti.</li>
+<li><strong>Built-in Sales CRM &amp; 1-Click Setup:</strong> Normal software mein jab koi company khareedti hai toh developers ko 2 din lagte hain database setup karne mein. Humare software mein Sales team deal close karti hai aur Super Admin <strong>1-click mein 2 second ke andar</strong> nayi company ki saari settings, branch, aur admin account auto-generate kar deta hai.</li>
+<li><strong>Sasti Pakistani Rupee (PKR) Pricing:</strong> BambooHR ya Workday \$8 se \$15 dollar per user letay hain monthly (jo Pakistani company afford nahi kar sakti). Humne PKR 8,000, 18,000, aur 35,000 ke flat monthly packages rakhe hain.</li>
+</ol>
+<hr />
+<h2>4. 4 Main Roles Kon Hain Aur Wo Kya Karte Hain?</h2>
+<p>System mein <strong>4 levels</strong> hain:</p>
+<pre><code>1. SaaS Platform Super Admin (HREVIA-X Ka Asal Maalik)
+       │
+       ▼
+2. Company Super Admin (Client Company Ka CEO / Director)
+       │
+       ▼
+3. HR Manager (Jo Rozana Ka HR Kaam Karta Hai)
+       │
+       ▼
+4. Employee (Company Ka Mulazim)
+</code></pre>
+<ol>
+<li><strong>SaaS Super Admin (<code>super_admin@hrms.com</code>):</strong></li>
+<li>Ye pooray software ka maalik hai.</li>
+<li>Check karta hai kitni companies chal rahi hain, total Monthly Revenue (MRR) kitna ban raha hai, aur naye client aane par 1-click se unhe software issue karta hai.</li>
+<li><strong>Sales Agent (<code>sales@hrevia.com</code>):</strong></li>
+<li>Nayi aane wali client leads ko handle karta hai, unhe demo dikhata hai, deal finalize karke SaaS Super Admin ko handover kar deta hai.</li>
+<li><strong>Company Super Admin (<code>company_admin@hrms.com</code>):</strong></li>
+<li>Jis company ne software khareeda (jaise TechCorp), uska maalik.</li>
+<li>Ye company ki branches, departments, aur <strong>HR Manager</strong> ka account banata hai aur unka password set karta hai.</li>
+<li><strong>HR Manager (<code>hr_manager@hrms.com</code>):</strong></li>
+<li>Ye rozana ka kaam karta hai: naye mulazim add karta hai, facial enrollment link issue karta hai, chhuttiyan (leaves) approve karta hai, aur mahine ke aakhir mein payroll chala kar salaries finalize karta hai.</li>
+<li><strong>Employee (<code>employee@hrms.com</code>):</strong></li>
+<li>Apne dashboard par clock-in/out karta hai, chhutti apply karta hai, payslip download karta hai, aur apni profile photo/details update karta hai.</li>
+</ol>
+<hr />
+<h2>5. Tamam 10 Modules Aur Unka Asaan Kaam</h2>
+<h3>1. Sales CRM Module (<code>/sales-portal</code>)</h3>
+<ul>
+<li><strong>Kaam:</strong> Leads ko manage karna.</li>
+<li><strong>Features:</strong> 5 stages ka Kanban board (New $\rightarrow$ Contacted $\rightarrow$ Demo Booked $\rightarrow$ Won $\rightarrow$ Lost). Deal win hote hi Super Admin ke dashboard par handover alert chala jata hai.</li>
+</ul>
+<h3>2. SaaS Super Admin Hub (<code>/dashboard</code>)</h3>
+<ul>
+<li><strong>Kaam:</strong> Software ke maalik ka dashboard.</li>
+<li><strong>Features:</strong> Live Monthly Revenue (MRR) in PKR, Database speed/latency check, aur <strong>1-Click Tenant Provisioner</strong> (jo nayi company ka branch, shift, IT dept aur admin user 2 second mein bana deta hai).</li>
+</ul>
+<h3>3. Company Admin Governance</h3>
+<ul>
+<li><strong>Kaam:</strong> Client company ke CEO ka portal.</li>
+<li><strong>Features:</strong> Company details edit karna, HR Manager account banana, employees ka password reset karna agar wo bhool jayein, aur license limit check karna (e.g. 40/200 seats used).</li>
+</ul>
+<h3>4. AI Face Attendance &amp; Shift Engine</h3>
+<ul>
+<li><strong>Kaam:</strong> Chehre se hazri (attendance) lagana.</li>
+<li><strong>Features:</strong> Camera feed se face scan, 15 minute ka grace period, late aane par auto-deduction/flag, scheduled shift ke baad over-time ka auto-hisaab (1.5x regular, 2x double overtime), aur PDF reports.</li>
+</ul>
+<h3>5. Staff Directory (Mulazmeen Ka Record)</h3>
+<ul>
+<li><strong>Kaam:</strong> Tamam employees ki complete file.</li>
+<li><strong>Features:</strong> ID, naam, phone, emergency contact, salary, profile photo upload jo har jagah show hoti hai, aur status (Face Active ya Face Pending badge).</li>
+</ul>
+<h3>6. Leave Portal (Chhuttiyon Ka Nizam)</h3>
+<ul>
+<li><strong>Kaam:</strong> Online chhutti apply aur approve karna.</li>
+<li><strong>Features:</strong> Annual paid, sick, aur casual leaves ka hisaab. Kitni bachi hain (quota balance), do chhuttiyan aapas mein takrayein na (overlap check), aur HR ka 1-click Approve ya Reject button.</li>
+</ul>
+<h3>7. Automated Payroll &amp; Salary Engine</h3>
+<ul>
+<li><strong>Kaam:</strong> Ek click par mahine ki salary calculate karna.</li>
+<li><strong>Features:</strong> Basic salary + Allowances - Deductions + Overtime pay - Late/Unpaid chhutti ka jurmana. Salary calculate hote hi 1-click par professional <strong>PDF Payslip</strong> download ho jati hai.</li>
+</ul>
+<h3>8. Performance &amp; Goals (Karkardagi Ka Jaiza)</h3>
+<ul>
+<li><strong>Kaam:</strong> Mulazim kaisa kaam kar raha hai.</li>
+<li><strong>Features:</strong> Goal target vs current progress bar (%), KPIs scoring, aur manager ke 5-star ratings ($\star\star\star\star\star$) aur reviews.</li>
+</ul>
+<h3>9. Employee Self-Service (ESS)</h3>
+<ul>
+<li><strong>Kaam:</strong> Har mulazim ka apna private portal.</li>
+<li><strong>Features:</strong> Screen ke upar bara <strong>Clock In / Clock Out</strong> button, personal profile photo upload, password change karna, aur purani payslips download karna.</li>
+</ul>
+<h3>10. System Settings &amp; Governance</h3>
+<ul>
+<li><strong>Kaam:</strong> Company ki aam settings.</li>
+<li><strong>Features:</strong> Pakistan ka timezone (<code>Asia/Karachi</code>), currency (<code>PKR</code>), fiscal year start (<code>July</code>), aur digital vault jahan CNIC, degree aur contracts mehfooz rehte hain.</li>
+</ul>
+<hr />
+<h2>6. Practical Operations: Attendance, Leave, Salary Aur Edit Permissions</h2>
+<p><em>(Yeh wo hissa hai jahan se examiner sab se zyada cross-questions poochta hai)</em></p>
+<h3>🕒 A. Attendance Ka Pura Scene:</h3>
+<h4>1. Attendance Lagti Kaise Hai?</h4>
+<ul>
+<li>Employee office aata hai, camera ke samne khara hota hai ya apne dashboard par <strong>Clock In</strong> dabata hai.</li>
+<li>Camera live face scan karta hai; 1 second mein verify ho kar screen par <code>Present</code> ka green tick lag jata hai aur timestamp save ho jata hai.</li>
+</ul>
+<h4>2. Late Aane Ka Kya Scene Hai? (Grace Period &amp; Late Flag)</h4>
+<ul>
+<li>Shift ka time misal ke taur par subah <strong>9:00 AM</strong> hai.</li>
+<li>System mein <strong>15 minute ka Grace Period</strong> set hai.</li>
+<li>Agar employee 9:14 AM par aaye toh wo <strong>On-Time (Present)</strong> count hoga.</li>
+<li>Agar wo <strong>9:16 AM</strong> par aaye toh system usse automatically <strong>Late</strong> mark kar dega aur uske 16 minute ka late time database mein log kar dega.</li>
+</ul>
+<h4>3. Overtime Kaise Calculate Hota Hai?</h4>
+<ul>
+<li>Shift total <strong>9 ghante</strong> ki hai (e.g. 9:00 AM se 6:00 PM).</li>
+<li>Agar employee shaam <strong>8:00 PM</strong> tak kaam karta hai, toh scheduled time ke baad ke <strong>2 ghante</strong> system automatically <strong>Overtime</strong> count karega.</li>
+<li>Is overtime ka rate standard salary se <strong>1.5 guna (1.5x)</strong> calculate hoga.</li>
+</ul>
+<h4>4. "Agar banda check-out karna bhool jaye toh kya hoga?"</h4>
+<ul>
+<li>Agar banda shaam ko baghair clock-out kiye ghar chala jaye, toh system us record par <code>Missing Checkout</code> ka flag laga deta hai.</li>
+<li>Agle din jab banda aayega toh system usse prompt karega ke kal ka checkout miss tha.</li>
+<li>Ye record HR ke portal par review ke liye chala jata hai.</li>
+</ul>
+<h4>5. "Kya employee apni attendance khud change ya edit kar sakta hai?"</h4>
+<blockquote>
+<p><strong>Examiner Trick:</strong> Examiner puchega "Kya employee kal ki attendance khud theek kar sakta hai?"<br />
+<strong>Jawab:</strong><br />
+<strong>"Hargiz nahi! Employee ko attendance edit karne ki bilkul permission nahi hai."</strong><br />
+Employee sirf <strong>Correction Request</strong> bhej sakta hai ke "Sir kal light chali gayi thi ya camera disconnect tha, mera checkout 6:30 PM kar dein."<br />
+Ye request HR Manager ke dashboard par jati hai. <strong>Sirf HR Manager</strong> usse approve ya reject kar sakta hai.</p>
+</blockquote>
+<hr />
+<h3>🌴 B. Leave (Chhuttiyon) Ka Pura Scene:</h3>
+<h4>1. Chhuttiyon Ki Categories:</h4>
+<ul>
+<li><strong>Annual Paid Leave:</strong> Mahine/Saal ki pakki chhuttiyan (e.g. 14 din) jin par salary nahi kat-ti.</li>
+<li><strong>Sick / Medical Leave:</strong> Bimari ki chhutti (e.g. 8 din).</li>
+<li><strong>Casual Leave:</strong> Ghar ke zaroori kaam ke liye (e.g. 5 din).</li>
+<li><strong>Unpaid Leave:</strong> Agar quota khatam ho jaye phir bhi chhutti kare toh us din ke paise kat-tay hain.</li>
+</ul>
+<h4>2. Leave Apply Aur Quota Deduction Ka Cycle:</h4>
+<ol>
+<li><strong>Application:</strong> Employee portal par jata hai, date select karta hai (e.g. 10 March se 12 March = 3 din), category chunta hai (Medical), aur reason likhta hai.</li>
+<li><strong>Overlap Check:</strong> System check karta hai ke kya inhi tareekhon par pehle se koi chhutti apply toh nahi hui? Agar hui ho toh foran error deta hai: <em>"Overlapping leave dates!"</em></li>
+<li><strong>Balance Freeze:</strong> Jaise hi apply hota hai, status <code>Pending</code> ho jata hai.</li>
+<li><strong>Approval / Rejection:</strong></li>
+<li>HR Manager ya Department Manager portal par application dekhta hai.</li>
+<li>Agar <strong>Approve</strong> kare $\rightarrow$ Employee ke 8 medical leaves mein se 3 din minus ho jate hain aur bache 5 din (<code>Remaining: 5</code>).</li>
+<li>Agar <strong>Reject</strong> kare $\rightarrow$ Quota wapis pura ho jata hai aur employee ko reason show hota hai.</li>
+</ol>
+<h4>3. Weekend (Hafta/Itwar) Ka Kya Scene Hai?</h4>
+<ul>
+<li>Agar employee <strong>Juma (Friday) se Peer (Monday)</strong> tak chhutti apply kare (total 4 calendar din), toh system automatically beech ke Saturday aur Sunday ko nikal deta hai.</li>
+<li>Total leave sirf <strong>2 din</strong> count hogi, pooray 4 din nahi katenge!</li>
+</ul>
+<h4>4. "Agar quota khatam ho jaye aur phir bhi chhutti kare toh kya hoga?"</h4>
+<ul>
+<li>System us chhutti ko <strong>Unpaid Leave</strong> mark karega.</li>
+<li>Mahine ke aakhir mein payroll chalte waqt us din ki salary automatically deduct ho jayegi.</li>
+</ul>
+<hr />
+<h3>💰 C. Salary &amp; Payroll Ka Pura Scene (Formula &amp; Lifecycle):</h3>
+<h4>1. Salary Structure Kaisa Hota Hai?</h4>
+<p>Har employee ki salary mein 3 hissay hotay hain:<br />
+* <strong>Basic Pay:</strong> Misal ke taur par <strong>PKR 60,000</strong><br />
+* <strong>Allowances:</strong><br />
+  * House Rent: PKR 15,000<br />
+  * Medical: PKR 5,000<br />
+  * Transport: PKR 5,000<br />
+  * <strong>Total Gross Salary:</strong> PKR 85,000<br />
+* <strong>Deductions:</strong> Tax, Provident Fund, ya jurmana.</p>
+<h4>2. Salary Calculation Ka Pura Formula:</h4>
+<p>$$\text{Per Day Salary} = \frac{\text{Gross Salary}}{30}$$<br />
+$$\text{Hourly Rate} = \frac{\text{Per Day Salary}}{8 \text{ hours}}$$<br />
+$$\text{Overtime Amount} = \text{Overtime Hours} \times (\text{Hourly Rate} \times 1.5)$$<br />
+$$\text{Leave Cut} = \text{Unpaid Chhutti Ke Din} \times \text{Per Day Salary}$$<br />
+$$\text{Net Salary} = \text{Gross Salary} + \text{Overtime Amount} - \text{Leave Cut} - \text{Taxes}$$</p>
+<h4>3. Payroll Ka 3-Stage Lock System:</h4>
+<ol>
+<li><strong>Stage 1 (<code>Calculated</code>):</strong> HR Manager mahine ki 28 tareekh ko <strong>Process Payroll</strong> dabata hai. System saari attendance, chhuttiyan aur overtime utha kar draft numbers calculate karta hai.</li>
+<li><strong>Stage 2 (<code>Finalized</code>):</strong> HR Manager figures ko verify karta hai aur <strong>Finalize</strong> kar deta hai. Finalize hote hi numbers lock ho jate hain taake koi baad mein manipulation na kar sake.</li>
+<li><strong>Stage 3 (<code>Paid</code>):</strong> Jab company bank se paise transfer kar deti hai, toh HR status ko <strong>Paid</strong> mark karta hai.</li>
+<li><strong>Instant PDF Payslip:</strong> Ek click par branded PDF payslip generate hoti hai jisme company ka logo, employee name, allowances aur net salary print hoti hai.</li>
+</ol>
+<hr />
+<h3>🔐 D. Kon Kya Edit Kar Sakta Hai? (Permissions Matrix)</h3>
+<p>Examiner puchega: <em>"System mein kis bande ko kis cheez ki access hai? Kya employee kisi doosre ki salary dekh sakta hai?"</em></p>
+<table>
+<thead>
+<tr>
+<th>Module / Action</th>
+<th style="text-align: center;">SaaS Super Admin</th>
+<th style="text-align: center;">Company Super Admin</th>
+<th style="text-align: center;">HR Manager</th>
+<th style="text-align: center;">Employee</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Nayi Company Register Karna</strong></td>
+<td style="text-align: center;">✅ Sirf Ye</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td><strong>Company Ka Legal Name &amp; Code Badlna</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ Sirf Ye</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td><strong>HR Manager Ka Account Banana</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ Sirf Ye</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td><strong>Kisi Ka Bhi Password Reset Karna</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ (Company Admin)</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td><strong>Staff Add/Edit/Delete Karna</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ View only</td>
+<td style="text-align: center;">✅ Full Control</td>
+<td style="text-align: center;">❌</td>
+</tr>
+<tr>
+<td><strong>Attendance Direct Edit / Override Karna</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ Sirf HR</td>
+<td style="text-align: center;">❌ (Sirf Request)</td>
+</tr>
+<tr>
+<td><strong>Leave Approve Ya Reject Karna</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ Sirf HR / Manager</td>
+<td style="text-align: center;">❌ (Sirf Apply)</td>
+</tr>
+<tr>
+<td><strong>Payroll Chalana Aur Payslip Banana</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅ View Summary</td>
+<td style="text-align: center;">✅ Calculate &amp; Finalize</td>
+<td style="text-align: center;">❌ (Sirf Apni Slip)</td>
+</tr>
+<tr>
+<td><strong>Apna Phone, Address, Photo Update Karna</strong></td>
+<td style="text-align: center;">✅</td>
+<td style="text-align: center;">✅</td>
+<td style="text-align: center;">✅</td>
+<td style="text-align: center;">✅ (Sirf Apna)</td>
+</tr>
+<tr>
+<td><strong>Doosre Ki Salary / Details Dekhna</strong></td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">❌</td>
+<td style="text-align: center;">✅</td>
+<td style="text-align: center;">❌ <strong>Strictly Blocked</strong></td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2>7. AI Face Biometrics Kaise Kaam Karta Hai?</h2>
+<h3>Examiner Poochay: "Face recognition ka technical process kya hai?"</h3>
+<ol>
+<li><strong>Enrollment (Pehli Baar Face Save Karna):</strong></li>
+<li>HR Manager employee ko ek link bhejta hai.</li>
+<li>Employee camera ke samne aata hai. Model face ko detect karke uske 128 khas points (eyes, nose, jawline) ko <strong>128-dimensional mathematical vector (embeddings)</strong> mein convert karke database mein save kar leta hai. (Raw photo save nahi hoti, math points save hote hain jo secure hain).</li>
+<li><strong>Verification (Rozana Check-In):</strong></li>
+<li>Employee rozana camera ke samne aata hai.</li>
+<li>Camera live face ka naya vector nikalta hai.</li>
+<li>System purane vector aur naye vector ke darmiyan fasla (<strong>Euclidean Distance</strong>) napta hai:<br />
+     $$\text{Distance} = \sqrt{\sum (v_1 - v_2)^2}$$</li>
+<li>Agar distance 0.5 se kam ho, toh attendance lag jati hai aur check-in time note ho jata hai.</li>
+</ol>
+<h3>Examiner Poochay: "Agar koi mobile mein photo ya video dikha kar attendance lagaye toh? (Anti-Spoofing)"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"Sir, humare system mein <strong>Liveness Detection</strong> hai. Screen ka glare aur static 2D photo ka texture asli insani skin jaisa nahi hota. System micro-movement (palkon ka jhapakna aur face ka slight angle change) detect karta hai aur screen par photo dikhane par attendance reject kar deta hai."</p>
+</blockquote>
+<hr />
+<h2>8. Security &amp; Multi-Tenancy</h2>
+<h3>Examiner Poochay: "Ek company ka data doosri company ko kyun nahi dikhta?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"Sir, humne <strong>Logical Row-Level Isolation (Tenant Scoping)</strong> implement kiya hai. Database ke har record mein <code>organization</code> ki ID locked hoti hai.<br />
+Jab koi user login karta hai, toh uske JWT Token mein uski apni company ki ID hoti hai. Backend par humara security middleware check karta hai ke user sirf apni hi company ka data query kar sake. Agar koi user URL mein doosri company ke employee ki ID likh bhi de, toh backend usse <code>404 Not Found</code> ya <code>403 Forbidden</code> block kar deta hai."</p>
+</blockquote>
+<h3>Examiner Poochay: "Passwords kaise save kiye hain?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"Passwords kabhi bhi plain text mein save nahi hotay. Hum <strong>Bcrypt</strong> algorithm use karte hain with 10 salt rounds. Database ka admin bhi kisi user ka password nahi parh sakta."</p>
+</blockquote>
+<hr />
+<h2>9. Business &amp; Sales Model</h2>
+<h3>Examiner Poochay: "Is software se paisa kaise banega? Market mein log kyun lenge?"</h3>
+<ul>
+<li><strong>Target Audience:</strong> Pakistan ke software houses, marketing agencies, distribution centres, aur private schools jin ke 20 se 200 mulazmeen hain.</li>
+<li><strong>Paisa Kamane Ka Tareeqa (MRR):</strong></li>
+<li>Starter: <strong>PKR 8,000 / month</strong> (50 employees tak)</li>
+<li>Growth: <strong>PKR 18,000 / month</strong> (200 employees tak)</li>
+<li>Enterprise: <strong>PKR 35,000 / month</strong> (Unlimited seats)</li>
+<li><strong>Company Ko Kya Faida:</strong> Company ko mehngi fingerprint machines nahi leni partin, proxy attendance se salary ka loss rukta hai, aur HR ka sara manual hisaab kitab automate ho jata hai.</li>
+</ul>
+<hr />
+<h2>10. Examiner Ke 6 Mushkil Sawalaat Aur Unke Pakkey Jawabaat</h2>
+<h3>Q1: "Aapne har company ke liye alag database kyun nahi banaya? Ek hi database mein sab kyun rakha?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"Sir, 3 bari wajuhaat hain:<br />
+1. <strong>Resource &amp; RAM Cost:</strong> Agar 100 companies hon toh 100 databases chalane se cloud hosting cost bohat barh jati hai. Shared DB bohot sasta aur fast rehta hai.<br />
+2. <strong>Instant 1-Click Provisioning:</strong> Shared DB mein naye client ko onboard karte waqt database create karne ka time zaya nahi hota; record instantly insert hota hai aur company 2 second mein live ho jati hai.<br />
+3. <strong>Global MRR Analytics:</strong> Super Admin ek single query se pooray platform ka live revenue aur health check kar sakta hai."</p>
+</blockquote>
+<hr />
+<h3>Q2: "Agar judwa (twins) bhai aa jayein toh?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"Sir, model 128 unique geometric landmarks scan karta hai (chin curve, eye socket depth). Agar 99.9% identical twins hon jahan system confuse ho, toh system second verification ke taur par <strong>Employee ID/PIN code</strong> challenge mangta hai."</p>
+</blockquote>
+<hr />
+<h3>Q3: "Agar internet chala jaye toh?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"System mein PWA cache framework hai. Camera live punches ko browser ki local encrypted storage (IndexedDB) mein save kar sakta hai. Jaise hi internet connect hota hai, background sync worker saari attendances cloud server par upload kar deta hai."</p>
+</blockquote>
+<hr />
+<h3>Q4: "Aapka apna individual kaam kya tha is project mein?"</h3>
+<blockquote>
+<p><strong>Jawab (Confidence ke sath bole):</strong><br />
+<em>"Sir, maine full-stack development ki hai:<br />
+1. Backend par Node.js/Express ka multi-tenant architecture aur role security banayi.<br />
+2. Frontend par React.js ke sath Super Admin, Sales Portal, aur HR ke glassmorphic dashboards banaye.<br />
+3. AI Face Biometrics ki 128-dimensional embedding verification integrate ki.<br />
+4. Sales CRM se 1-click tenant company provisioning ka automated workflow code kiya."</em></p>
+</blockquote>
+<hr />
+<h3>Q5: "Salary calculation ka formula kya hai?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+$$\text{Net Salary} = \text{Basic Salary} + \text{Allowances} - \text{Deductions} + \text{Overtime Amount} - \text{Late/Unpaid Chhutti Ka Cut}$$</p>
+</blockquote>
+<hr />
+<h3>Q6: "Agar ek company subscription ke paise na de toh kya hoga?"</h3>
+<blockquote>
+<p><strong>Jawab:</strong><br />
+"Super Admin ke paas 1-click <strong>Suspend</strong> switch hai. Status <code>inactive</code> hote hi us company ke tamam accounts login hone se block ho jate hain jab tak wo renewal pay na karein."</p>
+</blockquote>
+<hr />
+<h2>11. Future Scope (Agley 6 Mahine Ka Plan)</h2>
+<ol>
+<li><strong>Physical Turnstile Hardware Device:</strong> Raspberry Pi / ESP32 camera box jo factory ke gate par laga ho aur bina PC ke gate open kare.</li>
+<li><strong>Predictive AI Flight Risk:</strong> AI model jo attendance aur late aane ke pattern ko dekh kar HR ko pehle hi bata de ke kon sa employee company chhorne (resign karne) wala hai.</li>
+<li><strong>Automated FBR Tax Slabs:</strong> Pakistan FBR ke official annual tax slabs ke mutabiq payslip par tax auto-deduct ho sake.</li>
+<li><strong>Mobile App With Geo-Fencing:</strong> Android/iOS app jo tabhi attendance lagaye jab employee office ke 50 meters ke daire ke andar ho.</li>
+</ol>
+
+</body>
+</html>

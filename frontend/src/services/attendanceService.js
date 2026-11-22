@@ -9,6 +9,18 @@ export const attendanceService = {
   
   // Get all attendance records
   getAll: (params) => nodeApi.get('/api/attendance', { params }),
+
+  // Get live today attendance status (used in dashboards & mobile)
+  getTodayStatus: () => nodeApi.get('/api/attendance/today'),
+
+  // Get summary metrics for cards
+  getSummary: (params) => nodeApi.get('/api/attendance/summary', { params }),
+
+  // Export records as CSV download
+  exportCSV: (params) => nodeApi.get('/api/attendance/export', { params, responseType: 'blob' }),
+
+  // Delete attendance record
+  delete: (id) => nodeApi.delete(`/api/attendance/${id}`),
   
   // Get attendance by ID
   getById: (id) => nodeApi.get(`/api/attendance/${id}`),

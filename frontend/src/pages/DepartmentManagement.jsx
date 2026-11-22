@@ -11,12 +11,17 @@ const DepartmentManagement = () => {
   const [organizations, setOrganizations] = useState([]);
   const [branches, setBranches] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingDept, setEditingDept] = useState(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState('all');
   const [filterOrg, setFilterOrg] = useState('all');
   const [filterBranch, setFilterBranch] = useState('all');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [mounted, setMounted] = useState(false);
+
   const [formData, setFormData] = useState({
     name: '',
     code: '',
@@ -40,10 +45,9 @@ const DepartmentManagement = () => {
       spent: 0
     }
   });
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    setMounted(true);
     fetchDepartments();
     fetchOrganizations();
     fetchBranches();
@@ -52,12 +56,17 @@ const DepartmentManagement = () => {
   const fetchDepartments = async () => {
     try {
       setLoading(true);
+      setError('');
       const response = await departmentService.getAll();
-      if (response.data.success) {
-        setDepartments(response.data.data.departments || []);
+      if (response && response.data && response.data.success) {
+        setDepartments(response.data.data.departments || response.data.data || []);
+      } else {
+        setDepartments(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      setError('Failed to fetch departments');
+      console.error('Fetch departments error:', err);
+      setError('Failed to fetch departments: ' + (err.response?.data?.error || err.message || 'Unknown error'));
+      setDepartments([]);
     } finally {
       setLoading(false);
     }
@@ -66,22 +75,28 @@ const DepartmentManagement = () => {
   const fetchOrganizations = async () => {
     try {
       const response = await organizationService.getAll();
-      if (response.data.success) {
-        setOrganizations(response.data.data.organizations || []);
+      if (response && response.data && response.data.success) {
+        setOrganizations(response.data.data.organizations || response.data.data || []);
+      } else {
+        setOrganizations(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      console.error('Failed to fetch organizations');
+      console.error('Failed to fetch organizations:', err);
+      setOrganizations([]);
     }
   };
 
   const fetchBranches = async () => {
     try {
       const response = await branchService.getAll();
-      if (response.data.success) {
-        setBranches(response.data.data.branches || []);
+      if (response && response.data && response.data.success) {
+        setBranches(response.data.data.branches || response.data.data || []);
+      } else {
+        setBranches(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      console.error('Failed to fetch branches');
+      console.error('Failed to fetch branches:', err);
+      setBranches([]);
     }
   };
 
@@ -91,33 +106,33 @@ const DepartmentManagement = () => {
     if (type === 'number') {
       if (name.includes('.')) {
         const [parent, child] = name.split('.');
-        setFormData({
-          ...formData,
+        setFormData(prev => ({
+          ...prev,
           [parent]: {
-            ...formData[parent],
+            ...prev[parent],
             [child]: parseFloat(value) || 0
           }
-        });
+        }));
       } else {
-        setFormData({
-          ...formData,
+        setFormData(prev => ({
+          ...prev,
           [name]: parseFloat(value) || 0
-        });
+        }));
       }
     } else if (name.includes('.')) {
       const [parent, child] = name.split('.');
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [parent]: {
-          ...formData[parent],
+          ...prev[parent],
           [child]: value
         }
-      });
+      }));
     } else {
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [name]: value
-      });
+      }));
     }
   };
 
@@ -125,6 +140,7 @@ const DepartmentManagement = () => {
     e.preventDefault();
     setError('');
     setSuccess('');
+    setSubmitting(true);
 
     try {
       if (editingDept) {
@@ -142,7 +158,9 @@ const DepartmentManagement = () => {
       
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.error || 'Operation failed');
+      setError(err.response?.data?.error || 'Operation failed. Please check form inputs.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -237,41 +255,32 @@ const DepartmentManagement = () => {
   };
 
   const getOrganizationName = (orgId) => {
-    const org = organizations.find(o => o._id === orgId);
-    return org ? org.name : 'Unknown';
+    const id = typeof orgId === 'object' ? orgId?._id : orgId;
+    const org = organizations.find(o => o._id === id);
+    return org ? org.name : (typeof orgId === 'object' && orgId?.name ? orgId.name : 'Unknown Org');
   };
 
   const getBranchName = (branchId) => {
-    const branch = branches.find(b => b._id === branchId);
-    return branch ? branch.name : 'Unknown';
-  };
-
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'active': return '#28a745';
-      case 'inactive': return '#6c757d';
-      case 'suspended': return '#dc3545';
-      default: return '#6c757d';
-    }
+    const id = typeof branchId === 'object' ? branchId?._id : branchId;
+    const branch = branches.find(b => b._id === id);
+    return branch ? branch.name : (typeof branchId === 'object' && branchId?.name ? branchId.name : 'All Branches');
   };
 
   const getBudgetProgress = (spent, annual) => {
-    if (annual === 0) return 0;
-    return (spent / annual) * 100;
-  };
-
-  const getBudgetColor = (progress) => {
-    if (progress >= 90) return '#dc3545';
-    if (progress >= 70) return '#ffc107';
-    return '#28a745';
+    if (!annual || annual === 0) return 0;
+    return Math.min(100, Math.round((spent / annual) * 100));
   };
 
   const filteredDepartments = departments.filter(dept => {
-    const matchesSearch = dept.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                         dept.code.toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = 
+      (dept.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (dept.code || '').toLowerCase().includes(searchTerm.toLowerCase());
+    
     const matchesStatus = filterStatus === 'all' || dept.status === filterStatus;
-    const matchesOrg = filterOrg === 'all' || dept.organization === filterOrg;
-    const matchesBranch = filterBranch === 'all' || dept.branch === filterBranch;
+    const orgId = typeof dept.organization === 'object' ? dept.organization?._id : dept.organization;
+    const matchesOrg = filterOrg === 'all' || orgId === filterOrg;
+    const branchId = typeof dept.branch === 'object' ? dept.branch?._id : dept.branch;
+    const matchesBranch = filterBranch === 'all' || branchId === filterBranch;
     
     return matchesSearch && matchesStatus && matchesOrg && matchesBranch;
   });
@@ -279,37 +288,38 @@ const DepartmentManagement = () => {
   const stats = {
     total: departments.length,
     active: departments.filter(d => d.status === 'active').length,
-    inactive: departments.filter(d => d.status === 'inactive').length,
-    suspended: departments.filter(d => d.status === 'suspended').length,
     totalEmployees: departments.reduce((sum, d) => sum + (d.employeeCount || 0), 0),
-    totalBudget: departments.reduce((sum, d) => sum + (d.budget?.annual || 0), 0),
-    totalSpent: departments.reduce((sum, d) => sum + (d.budget?.spent || 0), 0)
+    totalBudget: departments.reduce((sum, d) => sum + (d.budget?.annual || 0), 0)
   };
+
+  if (!mounted) {
+    return (
+      <div className="loading">
+        <i className="fas fa-spinner fa-spin"></i>
+        Loading...
+      </div>
+    );
+  }
 
   if (user?.role !== 'super_admin' && user?.role !== 'hr_manager' && user?.role !== 'dept_manager') {
     return (
       <div className="access-denied">
         <i className="fas fa-lock"></i>
         <h2>Access Denied</h2>
-        <p>You don't have permission to access this page.</p>
+        <p>You don't have permission to access Department Management.</p>
       </div>
     );
   }
 
   return (
     <div className="department-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
             <i className="fas fa-sitemap"></i>
             Department Management
           </h1>
-          <p>Manage departments and their configurations</p>
+          <p>Manage enterprise divisions, operational units, and departmental budgets</p>
         </div>
         <button className="btn-primary" onClick={openModal}>
           <i className="fas fa-plus"></i>
@@ -343,16 +353,16 @@ const DepartmentManagement = () => {
           </div>
           <div className="stat-info">
             <h3>{stats.totalEmployees}</h3>
-            <p>Total Employees</p>
+            <p>Total Staff</p>
           </div>
         </div>
         <div className="stat-card purple">
           <div className="stat-icon">
-            <i className="fas fa-dollar-sign"></i>
+            <i className="fas fa-wallet"></i>
           </div>
           <div className="stat-info">
-            <h3>${(stats.totalBudget / 1000).toFixed(0)}K</h3>
-            <p>Total Budget</p>
+            <h3>${stats.totalBudget > 0 ? (stats.totalBudget / 1000).toFixed(0) + 'K' : '0'}</h3>
+            <p>Annual Budget</p>
           </div>
         </div>
       </div>
@@ -371,13 +381,13 @@ const DepartmentManagement = () => {
         </div>
       )}
 
-      {/* Filters */}
+      {/* Filters Bar */}
       <div className="filters-bar">
         <div className="search-box">
           <i className="fas fa-search"></i>
           <input
             type="text"
-            placeholder="Search departments..."
+            placeholder="Search departments by name or code..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
           />
@@ -397,8 +407,8 @@ const DepartmentManagement = () => {
           </select>
           <select value={filterBranch} onChange={(e) => setFilterBranch(e.target.value)}>
             <option value="all">All Branches</option>
-            {branches.map(branch => (
-              <option key={branch._id} value={branch._id}>{branch.name}</option>
+            {branches.map(b => (
+              <option key={b._id} value={b._id}>{b.name}</option>
             ))}
           </select>
         </div>
@@ -409,120 +419,131 @@ const DepartmentManagement = () => {
           <i className="fas fa-spinner fa-spin"></i>
           Loading departments...
         </div>
+      ) : error && departments.length === 0 ? (
+        <div className="error-state">
+          <i className="fas fa-exclamation-triangle"></i>
+          <h3>Failed to Load Departments</h3>
+          <p>{error}</p>
+          <button className="btn-primary" onClick={fetchDepartments}>
+            <i className="fas fa-redo"></i>
+            Retry Loading
+          </button>
+        </div>
       ) : (
         <div className="departments-grid">
           {filteredDepartments.length === 0 ? (
             <div className="empty-state">
               <i className="fas fa-sitemap"></i>
               <h3>No Departments Found</h3>
-              <p>Create your first department to get started</p>
+              <p>Create your first department to configure team hierarchies and budgets.</p>
               <button className="btn-primary" onClick={openModal}>
                 <i className="fas fa-plus"></i>
                 Create Department
               </button>
             </div>
           ) : (
-            filteredDepartments.map((dept) => (
-              <div key={dept._id} className="department-card">
-                <div className="card-header">
-                  <div className="dept-icon">
-                    <i className="fas fa-building"></i>
+            filteredDepartments.map((dept) => {
+              const progress = getBudgetProgress(dept.budget?.spent, dept.budget?.annual);
+              return (
+                <div key={dept._id} className="department-card">
+                  <div className="card-header">
+                    <div className="dept-icon">
+                      <i className="fas fa-building"></i>
+                    </div>
+                    <div className="dept-info">
+                      <h3>{dept.name}</h3>
+                      <span className="dept-code">{dept.code}</span>
+                    </div>
+                    <div className="dept-status">
+                      <span className={`status-badge ${dept.status}`}>
+                        <i className={`fas ${dept.status === 'active' ? 'fa-check-circle' : 'fa-pause-circle'}`}></i>
+                        {dept.status}
+                      </span>
+                    </div>
                   </div>
-                  <div className="dept-info">
-                    <h3>{dept.name}</h3>
-                    <span className="dept-code">{dept.code}</span>
-                  </div>
-                  <div className="dept-status">
-                    <span 
-                      className="status-badge" 
-                      style={{ backgroundColor: `${getStatusColor(dept.status)}20`, color: getStatusColor(dept.status) }}
-                    >
-                      {dept.status}
-                    </span>
-                  </div>
-                </div>
 
-                <div className="card-body">
-                  <div className="info-row">
-                    <i className="fas fa-building"></i>
-                    <span>{getOrganizationName(dept.organization)}</span>
-                  </div>
-                  <div className="info-row">
-                    <i className="fas fa-code-branch"></i>
-                    <span>{getBranchName(dept.branch)}</span>
-                  </div>
-                  <div className="info-row">
-                    <i className="fas fa-map-marker-alt"></i>
-                    <span>
-                      {dept.location?.building && `${dept.location.building}, `}
-                      {dept.location?.floor && `Floor ${dept.location.floor}`}
-                      {!dept.location?.building && !dept.location?.floor && 'No location'}
-                    </span>
-                  </div>
-                  <div className="info-row">
-                    <i className="fas fa-envelope"></i>
-                    <span>{dept.contact?.email}</span>
-                  </div>
-                  <div className="info-row">
-                    <i className="fas fa-phone"></i>
-                    <span>{dept.contact?.phone}</span>
-                  </div>
-                  <div className="info-row">
-                    <i className="fas fa-users"></i>
-                    <span>{dept.employeeCount || 0} Employees</span>
-                  </div>
-                  {dept.headOfDepartment && (
+                  <div className="card-body">
                     <div className="info-row">
-                      <i className="fas fa-user-tie"></i>
-                      <span>HOD: {dept.headOfDepartment.name || 'Not assigned'}</span>
+                      <i className="fas fa-sitemap"></i>
+                      <span><strong>Org:</strong> {getOrganizationName(dept.organization)}</span>
                     </div>
-                  )}
-
-                  {/* Budget Progress */}
-                  {dept.budget?.annual > 0 && (
-                    <div className="budget-section">
-                      <div className="budget-header">
-                        <span>Budget Used</span>
-                        <span>${dept.budget?.spent || 0} / ${dept.budget?.annual || 0}</span>
-                      </div>
-                      <div className="progress-bar">
-                        <div 
-                          className="progress-fill"
-                          style={{ 
-                            width: `${getBudgetProgress(dept.budget?.spent, dept.budget?.annual)}%`,
-                            backgroundColor: getBudgetColor(getBudgetProgress(dept.budget?.spent, dept.budget?.annual))
-                          }}
-                        ></div>
-                      </div>
+                    <div className="info-row">
+                      <i className="fas fa-code-branch"></i>
+                      <span><strong>Branch:</strong> {getBranchName(dept.branch)}</span>
                     </div>
-                  )}
-                </div>
+                    <div className="info-row">
+                      <i className="fas fa-map-marker-alt"></i>
+                      <span>
+                        {dept.location?.building || dept.location?.floor
+                          ? `${dept.location.building || ''} ${dept.location.floor ? `(Floor ${dept.location.floor})` : ''}`
+                          : 'No location details'}
+                      </span>
+                    </div>
+                    <div className="info-row">
+                      <i className="fas fa-envelope"></i>
+                      <span>{dept.contact?.email || 'No email specified'}</span>
+                    </div>
+                    <div className="info-row">
+                      <i className="fas fa-phone"></i>
+                      <span>{dept.contact?.phone || 'No phone number'}</span>
+                    </div>
+                    <div className="info-row">
+                      <i className="fas fa-users"></i>
+                      <span>{dept.employeeCount || 0} Employees Assigned</span>
+                    </div>
 
-                <div className="card-footer">
-                  <button className="btn-icon" onClick={() => handleEdit(dept)} title="Edit">
-                    <i className="fas fa-edit"></i>
-                  </button>
-                  <button className="btn-icon" onClick={() => handleToggleStatus(dept._id)} title="Toggle Status">
-                    <i className="fas fa-power-off"></i>
-                  </button>
-                  {user?.role === 'super_admin' && (
-                    <button className="btn-icon btn-danger" onClick={() => handleDelete(dept._id)} title="Delete">
-                      <i className="fas fa-trash"></i>
+                    {dept.budget?.annual > 0 && (
+                      <div className="budget-section">
+                        <div className="budget-header">
+                          <span>Budget Utilized ({progress}%)</span>
+                          <span>${dept.budget?.spent || 0} / ${dept.budget?.annual || 0}</span>
+                        </div>
+                        <div className="progress-bar">
+                          <div 
+                            className="progress-fill"
+                            style={{ 
+                              width: `${progress}%`,
+                              backgroundColor: progress >= 90 ? '#EF4444' : progress >= 70 ? '#F59E0B' : '#10B981'
+                            }}
+                          ></div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="card-footer">
+                    <button className="btn-icon" onClick={() => handleEdit(dept)} title="Edit Department">
+                      <i className="fas fa-edit"></i>
                     </button>
-                  )}
+                    <button 
+                      className={`btn-icon ${dept.status === 'active' ? 'btn-warning' : 'btn-success'}`}
+                      onClick={() => handleToggleStatus(dept._id)} 
+                      title="Toggle Status"
+                    >
+                      <i className={`fas ${dept.status === 'active' ? 'fa-pause' : 'fa-play'}`}></i>
+                    </button>
+                    {user?.role === 'super_admin' && (
+                      <button className="btn-icon btn-danger" onClick={() => handleDelete(dept._id)} title="Delete Department">
+                        <i className="fas fa-trash"></i>
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
       )}
 
-      {/* Modal */}
+      {/* Backdrop Blur Modal */}
       {showModal && (
         <div className="modal-overlay" onClick={closeModal}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>{editingDept ? 'Edit Department' : 'Create Department'}</h2>
+              <div className="header-title">
+                <i className={`fas ${editingDept ? 'fa-edit' : 'fa-plus-circle'}`}></i>
+                <h2>{editingDept ? 'Edit Department' : 'Create Department'}</h2>
+              </div>
               <button className="btn-close" onClick={closeModal}>
                 <i className="fas fa-times"></i>
               </button>
@@ -530,7 +551,10 @@ const DepartmentManagement = () => {
 
             <form onSubmit={handleSubmit} className="modal-body">
               <div className="form-section">
-                <h3>Basic Information</h3>
+                <div className="section-title">
+                  <i className="fas fa-info-circle"></i>
+                  <span>Basic Information</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
                     <label>Department Name *</label>
@@ -540,6 +564,7 @@ const DepartmentManagement = () => {
                       value={formData.name}
                       onChange={handleInputChange}
                       required
+                      placeholder="e.g. Human Resources"
                     />
                   </div>
                   <div className="form-group">
@@ -550,11 +575,12 @@ const DepartmentManagement = () => {
                       value={formData.code}
                       onChange={handleInputChange}
                       required
-                      placeholder="e.g., HR001"
+                      placeholder="e.g. HR001"
                       style={{ textTransform: 'uppercase' }}
                     />
                   </div>
                 </div>
+
                 <div className="form-row">
                   <div className="form-group">
                     <label>Organization *</label>
@@ -569,12 +595,13 @@ const DepartmentManagement = () => {
                     <label>Branch *</label>
                     <select name="branch" value={formData.branch} onChange={handleInputChange} required>
                       <option value="">Select Branch</option>
-                      {branches.filter(b => !formData.organization || b.organization === formData.organization).map(branch => (
+                      {branches.filter(b => !formData.organization || b.organization === formData.organization || b.organization?._id === formData.organization).map(branch => (
                         <option key={branch._id} value={branch._id}>{branch.name}</option>
                       ))}
                     </select>
                   </div>
                 </div>
+
                 <div className="form-group">
                   <label>Status</label>
                   <select name="status" value={formData.status} onChange={handleInputChange}>
@@ -583,6 +610,7 @@ const DepartmentManagement = () => {
                     <option value="suspended">Suspended</option>
                   </select>
                 </div>
+
                 <div className="form-group">
                   <label>Description</label>
                   <textarea
@@ -590,39 +618,47 @@ const DepartmentManagement = () => {
                     value={formData.description}
                     onChange={handleInputChange}
                     rows="3"
-                    placeholder="Brief description of the department"
+                    placeholder="Brief description of department scope and functions"
                   />
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Contact Information</h3>
+                <div className="section-title">
+                  <i className="fas fa-envelope"></i>
+                  <span>Contact Details</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Email *</label>
+                    <label>Department Email *</label>
                     <input
                       type="email"
                       name="contact.email"
                       value={formData.contact.email}
                       onChange={handleInputChange}
                       required
+                      placeholder="hr@company.com"
                     />
                   </div>
                   <div className="form-group">
-                    <label>Phone *</label>
+                    <label>Department Phone *</label>
                     <input
                       type="tel"
                       name="contact.phone"
                       value={formData.contact.phone}
                       onChange={handleInputChange}
                       required
+                      placeholder="+1 (555) 123-4567"
                     />
                   </div>
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Location</h3>
+                <div className="section-title">
+                  <i className="fas fa-map-marker-alt"></i>
+                  <span>Office Location</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
                     <label>Building</label>
@@ -631,7 +667,7 @@ const DepartmentManagement = () => {
                       name="location.building"
                       value={formData.location.building}
                       onChange={handleInputChange}
-                      placeholder="e.g., Main Building"
+                      placeholder="e.g. Main Tower"
                     />
                   </div>
                   <div className="form-group">
@@ -641,27 +677,20 @@ const DepartmentManagement = () => {
                       name="location.floor"
                       value={formData.location.floor}
                       onChange={handleInputChange}
-                      placeholder="e.g., 3rd Floor"
+                      placeholder="e.g. 4th Floor"
                     />
                   </div>
-                </div>
-                <div className="form-group">
-                  <label>Section</label>
-                  <input
-                    type="text"
-                    name="location.section"
-                    value={formData.location.section}
-                    onChange={handleInputChange}
-                    placeholder="e.g., Section A"
-                  />
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Budget (Optional)</h3>
+                <div className="section-title">
+                  <i className="fas fa-wallet"></i>
+                  <span>Budget Allocation</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Annual Budget</label>
+                    <label>Annual Budget ($)</label>
                     <input
                       type="number"
                       name="budget.annual"
@@ -672,37 +701,35 @@ const DepartmentManagement = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label>Allocated Budget</label>
+                    <label>Spent Budget ($)</label>
                     <input
                       type="number"
-                      name="budget.allocated"
-                      value={formData.budget.allocated}
+                      name="budget.spent"
+                      value={formData.budget.spent}
                       onChange={handleInputChange}
                       min="0"
                       step="1000"
                     />
                   </div>
                 </div>
-                <div className="form-group">
-                  <label>Spent Budget</label>
-                  <input
-                    type="number"
-                    name="budget.spent"
-                    value={formData.budget.spent}
-                    onChange={handleInputChange}
-                    min="0"
-                    step="1000"
-                  />
-                </div>
               </div>
 
               <div className="modal-footer">
-                <button type="button" className="btn-secondary" onClick={closeModal}>
+                <button type="button" className="btn-secondary" onClick={closeModal} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
-                  <i className="fas fa-save"></i>
-                  {editingDept ? 'Update' : 'Create'} Department
+                <button type="submit" className="btn-primary" disabled={submitting}>
+                  {submitting ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin"></i>
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-save"></i>
+                      {editingDept ? 'Update Department' : 'Create Department'}
+                    </>
+                  )}
                 </button>
               </div>
             </form>

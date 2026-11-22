@@ -198,11 +198,6 @@ const ReportsManagement = () => {
 
   return (
     <div className="reports-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>

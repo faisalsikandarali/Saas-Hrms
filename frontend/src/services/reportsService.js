@@ -7,8 +7,6 @@ export const reportsService = {
   generateLeaveReport: (data) => nodeApi.post('/api/reports/reports/leave', data),
   generatePayrollReport: (data) => nodeApi.post('/api/reports/reports/payroll', data),
   generatePerformanceReport: (data) => nodeApi.post('/api/reports/reports/performance', data),
-  generateTrainingReport: (data) => nodeApi.post('/api/reports/reports/training', data),
-  generateRecruitmentReport: (data) => nodeApi.post('/api/reports/reports/recruitment', data),
   
   // Dashboard Statistics
   getDashboardStatistics: (params) => nodeApi.get('/api/reports/dashboard/statistics', { params }),

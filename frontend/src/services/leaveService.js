@@ -17,5 +17,6 @@ export const leaveService = {
   getLeaveRequests: (params) => nodeApi.get('/api/leave', { params }),
   getLeaveById: (id) => nodeApi.get(`/api/leave/${id}`),
   handleLeaveApproval: (id, data) => nodeApi.patch(`/api/leave/${id}/approve`, data),
-  cancelLeave: (id) => nodeApi.post(`/api/leave/${id}/cancel`)
+  cancelLeave: (id, data) => nodeApi.post(`/api/leave/${id}/cancel`, data || {}),
+  deleteLeave: (id) => nodeApi.delete(`/api/leave/${id}`)
 }

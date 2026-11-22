@@ -6,9 +6,10 @@ const Attendance = require('../models/Attendance');
 const Leave = require('../models/Leave');
 const Payroll = require('../models/Payroll');
 const PerformanceReview = require('../models/PerformanceReview');
-const Enrollment = require('../models/Enrollment');
-const Application = require('../models/Application');
-const JobOffer = require('../models/JobOffer');
+const Organization = require('../models/Organization');
+const Branch = require('../models/Branch');
+const Department = require('../models/Department');
+const AuditLog = require('../models/AuditLog');
 
 // ============ Report Generation ============
 
@@ -467,19 +468,138 @@ const getDashboardStatistics = async (req, res) => {
     if (organization) query.organization = organization;
     if (department) query.department = department;
 
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const endOfToday = new Date();
+    endOfToday.setHours(23, 59, 59, 999);
+
+    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+
+    // Main counts
+    const [
+      organizationsCount,
+      branchesCount,
+      departmentsCount,
+      totalEmployees,
+      activeEmployees,
+      attendanceToday,
+      leavePending,
+      payrollThisMonth
+    ] = await Promise.all([
+      Organization.countDocuments(organization ? { _id: organization } : {}).catch(() => 0),
+      Branch.countDocuments(organization ? { organization } : {}).catch(() => 0),
+      Department.countDocuments(organization ? { organization } : {}).catch(() => 0),
+      Employee.countDocuments(query).catch(() => 0),
+      Employee.countDocuments({ ...query, employmentStatus: 'active' }).catch(() => 0),
+      Attendance.countDocuments({ ...query, date: { $gte: startOfToday, $lte: endOfToday } }).catch(() => 0),
+      Leave.countDocuments({ ...query, status: 'pending' }).catch(() => 0),
+      Payroll.countDocuments({ ...query, 'payPeriod.startDate': { $gte: startOfMonth } }).catch(() => 0)
+    ]);
+
+    // Real Chart 1: Employees by Department
+    let employeeByDepartmentData = [];
+    try {
+      const employeesByDept = await Employee.aggregate([
+        { $match: query },
+        { $group: { _id: '$department', count: { $sum: 1 } } },
+        { $lookup: { from: 'departments', localField: '_id', foreignField: '_id', as: 'deptInfo' } },
+        { $unwind: { path: '$deptInfo', preserveNullAndEmptyArrays: true } },
+        { $project: { name: { $ifNull: ['$deptInfo.name', 'Unassigned'] }, employees: '$count' } },
+        { $sort: { employees: -1 } },
+        { $limit: 8 }
+      ]);
+      employeeByDepartmentData = employeesByDept;
+    } catch (e) {
+      console.warn('Chart 1 aggregate warning:', e.message);
+    }
+
+    // Real Chart 2: Weekly Attendance Trend (last 7 days)
+    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const attendanceTrendMap = {};
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const dayName = days[d.getDay()];
+      const dateKey = d.toISOString().split('T')[0];
+      attendanceTrendMap[dateKey] = { day: dayName, date: dateKey, present: 0, absent: 0, late: 0 };
+    }
+
+    try {
+      const sevenDaysAgo = new Date();
+      sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
+      sevenDaysAgo.setHours(0, 0, 0, 0);
+
+      const attendanceRecords = await Attendance.find({
+        ...query,
+        date: { $gte: sevenDaysAgo, $lte: endOfToday }
+      }).select('date status');
+
+      attendanceRecords.forEach(att => {
+        if (att.date) {
+          const dateKey = new Date(att.date).toISOString().split('T')[0];
+          if (attendanceTrendMap[dateKey]) {
+            const status = (att.status || '').toLowerCase();
+            if (status === 'present' || status === 'half_day') attendanceTrendMap[dateKey].present++;
+            else if (status === 'late') attendanceTrendMap[dateKey].late++;
+            else if (status === 'absent') attendanceTrendMap[dateKey].absent++;
+            else attendanceTrendMap[dateKey].present++;
+          }
+        }
+      });
+    } catch (e) {
+      console.warn('Chart 2 attendance warning:', e.message);
+    }
+
+    const attendanceTrendData = Object.values(attendanceTrendMap);
+
+    // Real Chart 3: Leave Distribution by Leave Type
+    let leaveDistributionData = [];
+    try {
+      const leavesByType = await Leave.aggregate([
+        { $match: query },
+        { $group: { _id: '$leaveType', count: { $sum: 1 } } },
+        { $lookup: { from: 'leavetypes', localField: '_id', foreignField: '_id', as: 'typeInfo' } },
+        { $unwind: { path: '$typeInfo', preserveNullAndEmptyArrays: true } },
+        { $project: { name: { $ifNull: ['$typeInfo.name', 'General Leave'] }, value: '$count' } }
+      ]);
+      leaveDistributionData = leavesByType;
+    } catch (e) {
+      console.warn('Chart 3 leave warning:', e.message);
+    }
+
+    // Real Recent Activities from AuditLog
+    let recentActivities = [];
+    try {
+      recentActivities = await AuditLog.find(organization ? { organization } : {})
+        .sort({ timestamp: -1 })
+        .limit(6)
+        .select('action module message timestamp status userName severity entityType');
+    } catch (e) {
+      console.warn('AuditLog warning:', e.message);
+    }
+
     const stats = {
-      employees: await Employee.countDocuments(query),
-      activeEmployees: await Employee.countDocuments({ ...query, employmentStatus: 'active' }),
-      attendanceToday: await Attendance.countDocuments({ ...query, date: new Date() }),
-      leavePending: await Leave.countDocuments({ ...query, status: 'pending' }),
-      payrollThisMonth: await Payroll.countDocuments({ ...query, 'payPeriod.startDate': { $gte: new Date(new Date().getFullYear(), new Date().getMonth(), 1) } }),
-      trainingEnrollments: await Enrollment.countDocuments(query),
-      applications: await Application.countDocuments(query)
+      organizations: organizationsCount,
+      branches: branchesCount,
+      departments: departmentsCount,
+      employees: totalEmployees,
+      activeEmployees: totalEmployees > 0 ? activeEmployees : 0,
+      attendanceToday,
+      leavePending,
+      payrollThisMonth
     };
 
     res.status(200).json({
       success: true,
-      data: { stats }
+      data: {
+        stats,
+        charts: {
+          employeeByDepartment: employeeByDepartmentData,
+          attendanceTrend: attendanceTrendData,
+          leaveDistribution: leaveDistributionData
+        },
+        recentActivities
+      }
     });
   } catch (error) {
     console.error('❌ Get Dashboard Statistics Error:', error.message);
@@ -573,8 +693,6 @@ module.exports = {
   generateLeaveReport,
   generatePayrollReport,
   generatePerformanceReport,
-  generateTrainingReport,
-  generateRecruitmentReport,
   getDashboardStatistics,
   getReports,
   exportReport

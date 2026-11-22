@@ -1,4 +1,5 @@
 const DocumentService = require('../services/documentService');
+const Document = require('../models/Document');
 const path = require('path');
 const fs = require('fs');
 

@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { performanceService } from '../services/performanceService';
 import { employeeService } from '../services/employeeService';
+import UserAvatar from '../components/UserAvatar';
 import './PerformanceManagement.css';
 
 const PerformanceManagement = () => {
@@ -141,9 +142,27 @@ const PerformanceManagement = () => {
     resetForm();
   };
 
-  const getEmployeeName = (empId) => {
-    const emp = employees.find(e => e._id === empId);
-    return emp ? `${emp.firstName} ${emp.lastName}` : 'Unknown';
+  const getEmployeeName = (emp) => {
+    if (!emp) return 'Unknown';
+    if (typeof emp === 'object') {
+      if (emp.fullName) return emp.fullName;
+      if (emp.firstName) return `${emp.firstName} ${emp.lastName || ''}`.trim();
+      if (emp.name) return emp.name;
+    }
+    const id = typeof emp === 'object' ? emp._id : emp;
+    const found = employees.find(e => e._id === id);
+    return found ? `${found.firstName} ${found.lastName}` : 'Unknown';
+  };
+
+  const getEmployeePhoto = (emp) => {
+    if (!emp) return null;
+    if (typeof emp === 'object') {
+      if (emp.profilePhoto) return emp.profilePhoto;
+      if (emp.user?.avatar) return emp.user.avatar;
+    }
+    const id = typeof emp === 'object' ? emp._id : emp;
+    const found = employees.find(e => e._id === id);
+    return found?.profilePhoto || found?.user?.avatar || null;
   };
 
   const getProgressColor = (progress) => {
@@ -162,11 +181,6 @@ const PerformanceManagement = () => {
 
   return (
     <div className="performance-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
@@ -280,9 +294,18 @@ const PerformanceManagement = () => {
               ) : (
                 goals.map((goal) => (
                   <div key={goal._id} className="goal-card">
-                    <div className="card-header">
-                      <h3>{goal.title}</h3>
-                      <span className="employee-name">{getEmployeeName(goal.employee)}</span>
+                    <div className="card-header" style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '12px' }}>
+                      <div style={{ flex: 1 }}>
+                        <h3 style={{ margin: 0, fontSize: '16px' }}>{goal.title}</h3>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
+                          <UserAvatar
+                            src={getEmployeePhoto(goal.employee)}
+                            name={getEmployeeName(goal.employee)}
+                            size="xs"
+                          />
+                          <span className="employee-name" style={{ fontWeight: 600, fontSize: '13px' }}>{getEmployeeName(goal.employee)}</span>
+                        </div>
+                      </div>
                     </div>
                     <div className="progress-section">
                       <div className="progress-bar">
@@ -327,8 +350,26 @@ const PerformanceManagement = () => {
                   <tbody>
                     {reviews.map((review) => (
                       <tr key={review._id}>
-                        <td>{getEmployeeName(review.employee)}</td>
-                        <td>{getEmployeeName(review.reviewer)}</td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <UserAvatar
+                              src={getEmployeePhoto(review.employee)}
+                              name={getEmployeeName(review.employee)}
+                              size="sm"
+                            />
+                            <span style={{ fontWeight: 600 }}>{getEmployeeName(review.employee)}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <UserAvatar
+                              src={getEmployeePhoto(review.reviewer)}
+                              name={getEmployeeName(review.reviewer)}
+                              size="sm"
+                            />
+                            <span>{getEmployeeName(review.reviewer)}</span>
+                          </div>
+                        </td>
                         <td>{new Date(review.reviewPeriod?.startDate).toLocaleDateString()}</td>
                         <td>
                           <div className="rating">
@@ -362,7 +403,19 @@ const PerformanceManagement = () => {
                 kpis.map((kpi) => (
                   <div key={kpi._id} className="kpi-card">
                     <div className="card-header">
-                      <h3>{kpi.name}</h3>
+                      <div>
+                        <h3>{kpi.name}</h3>
+                        {kpi.employee && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginTop: '4px' }}>
+                            <UserAvatar
+                              src={getEmployeePhoto(kpi.employee)}
+                              name={getEmployeeName(kpi.employee)}
+                              size="xs"
+                            />
+                            <span style={{ fontSize: '12px', color: '#64748B' }}>{getEmployeeName(kpi.employee)}</span>
+                          </div>
+                        )}
+                      </div>
                       <span className="kpi-metric">{kpi.metric}</span>
                     </div>
                     <div className="kpi-values">

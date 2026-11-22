@@ -1,24 +1,11 @@
-import React, { useState, useEffect } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import React from 'react';
+import { Link } from 'react-router-dom';
+import Navbar from '../components/Navbar';
+import { useTheme } from '../context/ThemeContext';
 import './Modules.css';
 
 const Modules = () => {
-  const [scrolled, setScrolled] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const location = useLocation();
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setScrolled(window.scrollY > 50);
-    };
-
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  const toggleMobileMenu = () => {
-    setMobileMenuOpen(!mobileMenuOpen);
-  };
+  const { isDark } = useTheme();
 
   const modules = [
     {
@@ -41,28 +28,6 @@ const Modules = () => {
         'Employee status',
         'Employee lifecycle tracking',
         'Employee document storage'
-      ]
-    },
-    {
-      id: 2,
-      icon: 'fa-user-plus',
-      title: 'Recruitment & Talent Acquisition',
-      color: '#34a853',
-      features: [
-        'Job vacancy management',
-        'Job posting',
-        'Candidate registration',
-        'CV/resume management',
-        'Candidate profiles',
-        'Candidate screening',
-        'Interview scheduling',
-        'Interview management',
-        'Candidate evaluation',
-        'Recruitment pipeline',
-        'Candidate selection/rejection',
-        'Hiring status tracking',
-        'Recruitment reports',
-        'Recruitment analytics'
       ]
     },
     {
@@ -177,27 +142,6 @@ const Modules = () => {
       ]
     },
     {
-      id: 8,
-      icon: 'fa-graduation-cap',
-      title: 'Training & Development',
-      color: '#795548',
-      features: [
-        'Course management',
-        'Training program management',
-        'Training schedules',
-        'Employee enrollment',
-        'Training attendance',
-        'Skill assessment',
-        'Skill gap identification',
-        'Learning paths',
-        'Certification tracking',
-        'Training history',
-        'Employee development plans',
-        'Training reports',
-        'Training analytics'
-      ]
-    },
-    {
       id: 9,
       icon: 'fa-user-circle',
       title: 'Employee Self-Service',
@@ -213,8 +157,6 @@ const Modules = () => {
         'View/download payslips',
         'View performance',
         'View goals/KPIs',
-        'View training programs',
-        'Access personal documents',
         'Company announcements',
         'Notifications'
       ]
@@ -252,9 +194,8 @@ const Modules = () => {
         'Attendance analytics',
         'Leave analytics',
         'Payroll analytics',
-        'Recruitment analytics',
         'Performance analytics',
-        'Training analytics',
+        'Overtime & attendance telemetry',
         'Department analytics',
         'Branch analytics',
         'Employee turnover analysis',
@@ -297,102 +238,62 @@ const Modules = () => {
     {
       id: 13,
       icon: 'fa-brain',
-      title: 'AI & Intelligent HR',
-      color: '#e91e63',
+      title: 'EVIA-X Intelligent AI Copilot',
+      color: '#6366f1',
       badge: 'AI-Powered',
       features: [
-        'AI-based workforce analytics',
-        'Employee attrition prediction',
-        'Attendance anomaly detection',
-        'Recruitment analytics',
-        'Candidate ranking assistance',
-        'Workforce trend prediction',
-        'Predictive HR analytics',
-        'AI-generated HR insights',
-        'Data-driven HR recommendations'
+        'EVIA-X Natural Language HR Copilot',
+        'Contactless AI Biometric Recognition',
+        'Smart Dual-Rate Overtime Engine (1.5x / 2.0x)',
+        'Attendance Anomaly & Lateness Detection',
+        'Workforce Attrition Risk Forecasting',
+        'Automated Executive HR Insights',
+        'Zero-Credential Data Security Protection'
       ]
     }
   ];
 
   return (
-    <div className="modules-page">
+    <div className={`modules-page ${isDark ? 'modules-dark' : 'modules-light'}`}>
       {/* Navigation */}
-      <nav className={`navbar ${scrolled ? 'scrolled' : ''}`}>
-        <div className="container">
-          <div className="nav-brand">
-            <Link to="/" className="logo">
-              <i className="fas fa-users-cog"></i>
-              <span>HRMS</span>
-            </Link>
-          </div>
-          <ul className={`nav-menu ${mobileMenuOpen ? 'open' : ''}`}>
-            <li><Link to="/" className={location.pathname === '/' ? 'active' : ''}>Home</Link></li>
-            <li><Link to="/modules" className={location.pathname === '/modules' ? 'active' : ''}>Modules</Link></li>
-            <li><Link to="/about" className={location.pathname === '/about' ? 'active' : ''}>About</Link></li>
-            <li><Link to="/contact" className="btn-demo-mobile">Request Demo</Link></li>
-            <li><Link to="/login" className="btn-login-mobile">Login</Link></li>
-          </ul>
-          <div className="nav-buttons">
-            <Link to="/login" className="btn-login">Login</Link>
-            <Link to="/contact" className="btn-demo">Request Demo</Link>
-          </div>
-          <button
-            className="mobile-menu-toggle"
-            onClick={toggleMobileMenu}
-          >
-            <i className={`fas ${mobileMenuOpen ? 'fa-times' : 'fa-bars'}`}></i>
-          </button>
-        </div>
-      </nav>
+      <Navbar />
 
-      {/* Header Section */}
-      <section className="modules-header">
+      {/* Hero Section */}
+      <section className="modules-hero">
         <div className="container">
-          <h1>HRMS Modules</h1>
-          <p>Comprehensive modules for complete HR management</p>
-          <div className="header-stats">
-            <div className="stat">
-              <span className="stat-number">13</span>
-              <span className="stat-label">Modules</span>
-            </div>
-            <div className="stat">
-              <span className="stat-number">150+</span>
-              <span className="stat-label">Features</span>
-            </div>
-            <div className="stat">
-              <span className="stat-number">AI</span>
-              <span className="stat-label">Powered</span>
-            </div>
-          </div>
+          <h1>Enterprise HRMS Modules</h1>
+          <p>Comprehensive, modular solutions powering modern workforce operations</p>
         </div>
       </section>
 
       {/* Modules Grid */}
-      <section className="modules-content">
+      <section className="modules-section">
         <div className="container">
           <div className="modules-grid">
             {modules.map((module) => (
-              <div key={module.id} className="module-card" style={{ '--module-color': module.color }}>
-                {module.badge && (
-                  <div className="module-badge">
-                    <i className="fas fa-sparkles"></i>
-                    <span>{module.badge}</span>
+              <div key={module.id} className="module-card">
+                <div className="module-card-header">
+                  <div className="module-icon-wrapper" style={{ background: module.color }}>
+                    <i className={`fas ${module.icon}`}></i>
                   </div>
-                )}
-                <div className="module-icon">
-                  <i className={`fas ${module.icon}`}></i>
+                  <h3>{module.title}</h3>
                 </div>
-                <h3>{module.title}</h3>
-                <div className="module-features">
-                  <span className="feature-count">{module.features.length} Features</span>
-                  <ul className="feature-list">
-                    {module.features.map((feature, index) => (
+                <div className="module-body">
+                  <ul className="module-feature-list">
+                    {module.features.slice(0, 6).map((feature, index) => (
                       <li key={index}>
                         <i className="fas fa-check-circle"></i>
-                        {feature}
+                        <span>{feature}</span>
                       </li>
                     ))}
                   </ul>
+                  <div className="module-footer">
+                    <span className="module-tag">{module.features.length} Features Included</span>
+                    <span className="status-badge">
+                      <span className="dot"></span>
+                      Active Module
+                    </span>
+                  </div>
                 </div>
               </div>
             ))}
@@ -403,10 +304,13 @@ const Modules = () => {
       {/* CTA Section */}
       <section className="modules-cta">
         <div className="container">
-          <div className="cta-content">
-            <h2>Ready to Explore Our Modules?</h2>
-            <p>Request a demo to see our comprehensive HRMS solution in action</p>
-            <Link to="/contact" className="btn-cta">Request Demo</Link>
+          <div className="cta-box">
+            <h2>Ready to Transform Your HR Infrastructure?</h2>
+            <p>Request a personalized demo to see our intelligent HRMS platform live</p>
+            <Link to="/contact" className="btn-cta-module">
+              <i className="fas fa-paper-plane"></i>
+              Request Free Demo
+            </Link>
           </div>
         </div>
       </section>

@@ -17,12 +17,12 @@ const getSettings = async (req, res) => {
     if (group) query.group = group;
     if (status) query.status = status;
 
-    const settings = await Settings.find(query)
+    const settingsList = await Settings.find(query)
       .sort({ group: 1, order: 1 });
 
     // Group settings by category
     const groupedSettings = {};
-    settings.forEach(setting => {
+    settingsList.forEach(setting => {
       if (!groupedSettings[setting.category]) {
         groupedSettings[setting.category] = [];
       }
@@ -31,7 +31,10 @@ const getSettings = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: { settings: groupedSettings }
+      data: {
+        settings: settingsList,
+        grouped: groupedSettings
+      }
     });
   } catch (error) {
     console.error('❌ Get Settings Error:', error.message);
@@ -454,6 +457,7 @@ const getAuditLogs = async (req, res) => {
       success: true,
       data: {
         logs,
+        auditLogs: logs,
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),

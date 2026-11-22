@@ -20,7 +20,7 @@ const createSalaryStructure = async (req, res) => {
     const salaryStructure = new SalaryStructure(salaryStructureData);
     await salaryStructure.save();
 
-    await salaryStructure.populate('employee', 'fullName email');
+    await salaryStructure.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await salaryStructure.populate('organization', 'name');
 
     res.status(201).json({
@@ -49,7 +49,7 @@ const getSalaryStructure = async (req, res) => {
     if (status) query.status = status;
 
     const salaryStructures = await SalaryStructure.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('organization', 'name')
       .sort({ effectiveDate: -1 });
 
@@ -98,7 +98,7 @@ const updateSalaryStructure = async (req, res) => {
     salaryStructure.updatedBy = req.user.userId;
     await salaryStructure.save();
 
-    await salaryStructure.populate('employee', 'fullName email');
+    await salaryStructure.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await salaryStructure.populate('organization', 'name');
 
     res.status(200).json({
@@ -315,7 +315,7 @@ const processPayroll = async (req, res) => {
     // Send notification to employee
     await NotificationService.notifyPayrollGenerated(payroll._id, [employeeId]);
 
-    await payroll.populate('employee', 'fullName email');
+    await payroll.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await payroll.populate('salaryStructure');
     await payroll.populate('organization', 'name');
 
@@ -362,7 +362,7 @@ const getPayrollRecords = async (req, res) => {
     }
 
     const payrolls = await Payroll.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('salaryStructure')
       .populate('organization', 'name')
       .populate('branch', 'name')
@@ -520,7 +520,7 @@ const generatePayslip = async (req, res) => {
     // Send notification to employee
     await NotificationService.notifyPayslipAvailable(payslip._id, payroll.employee);
 
-    await payslip.populate('employee', 'fullName email');
+    await payslip.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     await payslip.populate('organization', 'name');
 
     res.status(201).json({
@@ -549,7 +549,7 @@ const getPayslips = async (req, res) => {
     if (paymentStatus) query['paymentInfo.paymentStatus'] = paymentStatus;
 
     const payslips = await Payslip.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('organization', 'name')
       .populate('payroll')
       .sort({ createdAt: -1 })

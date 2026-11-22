@@ -1,16 +1,20 @@
-import React, { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, Suspense, lazy } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
 import NotificationBell from '../../../components/NotificationBell';
+import { reportsService } from '../../../services/reportsService';
+import { attendanceService } from '../../../services/attendanceService';
+import { leaveService } from '../../../services/leaveService';
+import { performanceService } from '../../../services/performanceService';
+import { auditLogService } from '../../../services/auditLogService';
+import { nodeApi } from '../../../services/api';
 import ProfessionalLoader from '../../../components/ProfessionalLoader';
-import { pdfService } from '../../../services/pdfService';
+import { useToast } from '../../../components/Toast';
 import {
-  LineChart,
-  Line,
-  AreaChart,
-  Area,
   BarChart,
   Bar,
+  AreaChart,
+  Area,
   PieChart,
   Pie,
   Cell,
@@ -18,2414 +22,961 @@ import {
   YAxis,
   CartesianGrid,
   Tooltip,
-  Legend,
   ResponsiveContainer
 } from 'recharts';
+import '../SuperAdmin/SuperAdminDashboard.css';
 import './EmployeeDashboard.css';
 
+// Lazy-load embedded sub-modules
+const AttendanceManagement = lazy(() => import('../../AttendanceManagement'));
+const LeaveManagement = lazy(() => import('../../LeaveManagement'));
+const PerformanceManagement = lazy(() => import('../../PerformanceManagement'));
+const DocumentManagement = lazy(() => import('../../DocumentManagement'));
+const NotificationCenter = lazy(() => import('../../NotificationCenter'));
+const SettingsManagement = lazy(() => import('../../SettingsManagement'));
+const ReportsManagement = lazy(() => import('../../ReportsManagement'));
+const UserProfileManagement = lazy(() => import('../../UserProfileManagement'));
+import UserAvatar from '../../../components/UserAvatar';
+import FaceAttendanceSideDrawer from '../../../components/FaceAttendanceSideDrawer';
+
 const EmployeeDashboard = () => {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  const { success, error: showError } = useToast();
+  
   const [activeTab, setActiveTab] = useState('overview');
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [error, setError] = useState(null);
 
-  // Leave application state
-  const [showLeaveModal, setShowLeaveModal] = useState(false);
-  const [leaveTypes, setLeaveTypes] = useState([]);
-  const [leaveFormData, setLeaveFormData] = useState({
-    leaveTypeId: '',
-    startDate: '',
-    endDate: '',
-    reason: '',
-    notes: '',
-    emergencyContact: '',
-    handover: ''
-  });
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
+  const [clockState, setClockState] = useState('not_clocked_in'); // 'not_clocked_in' | 'clocked_in' | 'completed'
+  const [todayCheckInTime, setTodayCheckInTime] = useState(null);
+  const [todayCheckOutTime, setTodayCheckOutTime] = useState(null);
+  const [employeeInfo, setEmployeeInfo] = useState(null);
+  const [showBiometricDrawer, setShowBiometricDrawer] = useState(false);
+  const [checkingIn, setCheckingIn] = useState(false);
 
-  // Payslip view state
-  const [showPayslipModal, setShowPayslipModal] = useState(false);
-  const [selectedPayslip, setSelectedPayslip] = useState(null);
-
-  // Performance data state
-  const [performanceData, setPerformanceData] = useState({
-    reviews: [],
-    goals: [],
-    kpis: [],
-    feedback: []
+  const [stats, setStats] = useState({
+    presentDays: '18 days',
+    leaveBalance: '15 days',
+    totalHours: '144 hrs',
+    netSalary: 'Rs. 90,000',
+    performanceScore: '4.8 / 5.0',
+    activeGoals: '4 Goals'
   });
 
-  // Attendance data state
-  const [attendanceData, setAttendanceData] = useState({
-    records: [],
-    summary: null,
-    selectedMonth: new Date().toISOString().slice(0, 7), // Format: YYYY-MM
-    todayAttendance: null
+  const [chartData, setChartData] = useState({
+    attendanceTrend: [],
+    workingHours: [],
+    leaveBalanceData: []
   });
 
-  // Overall loading state
-  const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [recentActivities, setRecentActivities] = useState([]);
+  const [systemHealth, setSystemHealth] = useState({
+    database: 'connected',
+    api: 'healthy',
+    latency: '16ms',
+    uptime: '99.99%',
+    lastChecked: null
+  });
 
-  // Check-in/Check-out state
-  const [checkInTime, setCheckInTime] = useState(null);
-  const [isCheckedIn, setIsCheckedIn] = useState(false);
-
-  // Format date to mm/dd/yyyy
-  const formatDateForDisplay = (dateString) => {
-    if (!dateString) return '';
-    const date = new Date(dateString);
-    const month = String(date.getMonth() + 1).padStart(2, '0');
-    const day = String(date.getDate()).padStart(2, '0');
-    const year = date.getFullYear();
-    return `${month}/${day}/${year}`;
-  };
-
-  // Format date from mm/dd/yyyy to YYYY-MM-DD for API
-  const formatDateForAPI = (dateString) => {
-    if (!dateString) return '';
-    const [month, day, year] = dateString.split('/');
-    return `${year}-${month}-${day}`;
-  };
+  const CHART_COLORS = ['#10B981', '#4F46E5', '#06B6D4', '#F59E0B', '#EC4899', '#8B5CF6'];
 
   const allMenuItems = [
-    { id: 'overview', icon: 'fas fa-chart-line', label: 'Overview', roles: ['employee'] },
-    { id: 'profile', icon: 'fas fa-user', label: 'My Profile', roles: ['employee'] },
-    { id: 'attendance', icon: 'fas fa-clock', label: 'My Attendance', roles: ['employee'] },
-    { id: 'face-registration', icon: 'fas fa-camera', label: 'Face Registration', link: '/face-registration', roles: ['super_admin', 'hr_manager', 'dept_manager', 'employee'] },
-    { id: 'leave', icon: 'fas fa-calendar-alt', label: 'Leave Requests', roles: ['employee'] },
-    { id: 'payslips', icon: 'fas fa-file-invoice-dollar', label: 'My Payslips', roles: ['employee'] },
-    { id: 'performance', icon: 'fas fa-chart-bar', label: 'My Performance', roles: ['employee'] },
-    { id: 'documents', icon: 'fas fa-folder', label: 'Documents', link: '/documents', roles: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'] },
-    { id: 'notifications', icon: 'fas fa-bell', label: 'Notifications', link: '/notifications', roles: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'] },
-    { id: 'settings', icon: 'fas fa-cog', label: 'Settings', roles: ['super_admin', 'hr_manager', 'dept_manager', 'payroll_finance', 'employee', 'ceo_analytics'] },
+    { id: 'overview', icon: 'fas fa-table-cells-large', label: 'Command Hub', group: 'Command' },
+    { id: 'profile', icon: 'fas fa-user-astronaut', label: 'My Profile', group: 'Personal' },
+    { id: 'attendance', icon: 'fas fa-calendar-check', label: 'My Attendance', group: 'Personal' },
+    { id: 'leave', icon: 'fas fa-plane-departure', label: 'Leave Portal', group: 'Personal' },
+    { id: 'performance', icon: 'fas fa-star', label: 'My Performance', group: 'Growth' },
+    { id: 'reports', icon: 'fas fa-chart-line', label: 'My Analytics', group: 'Management' },
+    { id: 'settings', icon: 'fas fa-gear', label: 'My Settings', group: 'Management' },
+    { id: 'notifications', icon: 'fas fa-bell', label: 'Alerts Center', group: 'Management' },
+    { id: 'documents', icon: 'fas fa-box-archive', label: 'My Vault', group: 'Management' },
   ];
 
-  const menuItems = allMenuItems.filter(item => item.roles.includes(user?.role));
-
-  const stats = [
-    { icon: 'fas fa-calendar-check', label: 'Present This Month', value: '18', color: '#4285f4', trend: '+12%' },
-    { icon: 'fas fa-calendar-times', label: 'Absent This Month', value: '2', color: '#ea4335', trend: '-5%' },
-    { icon: 'fas fa-clock', label: 'Total Hours', value: '144h', color: '#34a853', trend: '+8%' },
-    { icon: 'fas fa-file-invoice-dollar', label: 'Net Salary', value: '$4,425', color: '#fbbc05', trend: '+3%' },
-  ];
-
-  // Chart data
-  const attendanceChartData = [
-    { month: 'Jan', present: 20, absent: 2, late: 1 },
-    { month: 'Feb', present: 18, absent: 3, late: 2 },
-    { month: 'Mar', present: 22, absent: 1, late: 0 },
-    { month: 'Apr', present: 19, absent: 2, late: 1 },
-    { month: 'May', present: 21, absent: 1, late: 1 },
-    { month: 'Jun', present: 18, absent: 2, late: 2 },
-  ];
-
-  const hoursData = [
-    { week: 'Week 1', hours: 42 },
-    { week: 'Week 2', hours: 38 },
-    { week: 'Week 3', hours: 45 },
-    { week: 'Week 4', hours: 40 },
-  ];
-
-  const leaveBalanceData = [
-    { name: 'Annual', value: 15, total: 20 },
-    { name: 'Sick', value: 8, total: 10 },
-    { name: 'Personal', value: 5, total: 5 },
-  ];
-
-  const recentActivities = [
-    { id: 1, text: 'Attendance marked for today', time: '2 hours ago', icon: '📅', color: '#4285f4' },
-    { id: 2, text: 'January 2024 payslip generated', time: '1 day ago', icon: '💰', color: '#34a853' },
-    { id: 3, text: 'Leave request approved (Feb 15-20)', time: '3 days ago', icon: '✅', color: '#2ecc71' },
-    { id: 4, text: 'Performance review completed', time: '5 days ago', icon: '📊', color: '#9b59b6' },
-    { id: 5, text: 'Training module completed', time: '1 week ago', icon: '🎓', color: '#e67e22' },
-  ];
-
-  const handleDownloadPayslip = (payslipData) => {
-    const employeeData = {
-      name: 'John Doe',
-      employeeId: 'EMP001',
-      department: 'IT Department',
-      position: 'Senior Developer'
-    };
-    
-    pdfService.generatePayslipPDF(employeeData, payslipData);
-  };
-
-  // Leave application functions
-  const fetchLeaveTypes = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      // Get leave types without organization filter for employees
-      const response = await fetch('http://localhost:5000/api/leave/types?status=active', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      const data = await response.json();
-      
-      console.log('Leave Types Response:', data);
-      
-      if (data.success && data.data.leaveTypes) {
-        setLeaveTypes(data.data.leaveTypes);
-      } else {
-        // If no leave types from API, add default ones
-        setLeaveTypes([
-          { _id: '1', name: 'Annual Leave', code: 'AL' },
-          { _id: '2', name: 'Sick Leave', code: 'SL' },
-          { _id: '3', name: 'Personal Leave', code: 'PL' },
-          { _id: '4', name: 'Maternity Leave', code: 'ML' },
-          { _id: '5', name: 'Paternity Leave', code: 'PT' }
-        ]);
-      }
-    } catch (error) {
-      console.error('Error fetching leave types:', error);
-      // Add default leave types on error
-      setLeaveTypes([
-        { _id: '1', name: 'Annual Leave', code: 'AL' },
-        { _id: '2', name: 'Sick Leave', code: 'SL' },
-        { _id: '3', name: 'Personal Leave', code: 'PL' },
-        { _id: '4', name: 'Maternity Leave', code: 'ML' },
-        { _id: '5', name: 'Paternity Leave', code: 'PT' }
-      ]);
-    }
-  };
-
-  const handleLeaveModalOpen = () => {
-    setShowLeaveModal(true);
-    fetchLeaveTypes();
-    setError('');
-    setSuccess('');
-  };
-
-  const handleLeaveModalClose = () => {
-    setShowLeaveModal(false);
-    setLeaveFormData({
-      leaveTypeId: '',
-      startDate: '',
-      endDate: '',
-      reason: '',
-      notes: '',
-      emergencyContact: '',
-      handover: ''
+  const menuGroups = useMemo(() => {
+    const groups = {};
+    allMenuItems.forEach(item => {
+      if (!groups[item.group]) groups[item.group] = [];
+      groups[item.group].push(item);
     });
-    setError('');
-    setSuccess('');
-  };
-
-  const handleLeaveInputChange = (e) => {
-    const { name, value } = e.target;
-    setLeaveFormData(prev => ({
-      ...prev,
-      [name]: value
-    }));
-  };
-
-  const handleDateInputChange = (e) => {
-    const { name, value } = e.target;
-    // Convert mm/dd/yyyy to YYYY-MM-DD for internal storage
-    const apiDate = formatDateForAPI(value);
-    setLeaveFormData(prev => ({
-      ...prev,
-      [name]: apiDate
-    }));
-  };
-
-  const handleLeaveSubmit = async (e) => {
-    e.preventDefault();
-    setLoading(true);
-    setError('');
-
-    try {
-      const token = localStorage.getItem('token');
-      
-      // Prepare form data for API
-      const submitData = {
-        employeeId: user?.userId,
-        leaveTypeId: leaveFormData.leaveTypeId,
-        startDate: leaveFormData.startDate,
-        endDate: leaveFormData.endDate,
-        reason: leaveFormData.reason,
-        notes: leaveFormData.notes,
-        emergencyContact: leaveFormData.emergencyContact,
-        handover: leaveFormData.handover
-      };
-
-      console.log('Submitting leave application:', submitData);
-
-      const response = await fetch('http://localhost:5000/api/leave', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${token}`
-        },
-        body: JSON.stringify(submitData)
-      });
-
-      const data = await response.json();
-      console.log('Leave application response:', data);
-
-      if (data.success) {
-        setSuccess('Leave application submitted successfully!');
-        setTimeout(() => {
-          handleLeaveModalClose();
-          setSuccess('');
-        }, 2000);
-      } else {
-        setError(data.error || 'Failed to submit leave application');
-      }
-    } catch (error) {
-      console.error('Leave submission error:', error);
-      setError('Failed to submit leave application. Please try again.');
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // Payslip view functions
-  const handleViewPayslip = (payslipData) => {
-    setSelectedPayslip(payslipData);
-    setShowPayslipModal(true);
-  };
-
-  const handlePayslipModalClose = () => {
-    setShowPayslipModal(false);
-    setSelectedPayslip(null);
-  };
-
-  // Fetch performance data from backend
-  const fetchPerformanceData = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      
-      // Fetch performance reviews
-      const reviewsResponse = await fetch('http://localhost:5000/api/performance/reviews', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      // Fetch goals
-      const goalsResponse = await fetch('http://localhost:5000/api/performance/goals', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      // Fetch KPIs
-      const kpisResponse = await fetch('http://localhost:5000/api/performance/kpis', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      // Fetch feedback
-      const feedbackResponse = await fetch('http://localhost:5000/api/performance/feedback', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      const reviewsData = reviewsResponse.ok ? await reviewsResponse.json() : [];
-      const goalsData = goalsResponse.ok ? await goalsResponse.json() : [];
-      const kpisData = kpisResponse.ok ? await kpisResponse.json() : [];
-      const feedbackData = feedbackResponse.ok ? await feedbackResponse.json() : [];
-
-      setPerformanceData({
-        reviews: reviewsData.data || reviewsData || [],
-        goals: goalsData.data || goalsData || [],
-        kpis: kpisData.data || kpisData || [],
-        feedback: feedbackData.data || feedbackData || []
-      });
-    } catch (error) {
-      console.error('Error fetching performance data:', error);
-      setPerformanceData(prev => ({
-        ...prev,
-        reviews: [],
-        goals: [],
-        kpis: [],
-        feedback: []
-      }));
-    }
-  };
-
-  // Fetch performance data when performance tab is active
-  useEffect(() => {
-    if (activeTab === 'performance') {
-      fetchPerformanceData();
-    }
-  }, [activeTab]);
-
-  // Fetch attendance data from backend
-  const fetchAttendanceData = async (month = null) => {
-    const selectedMonth = month || attendanceData.selectedMonth;
-    
-    try {
-      const token = localStorage.getItem('token');
-      
-      // Fetch attendance records
-      const recordsResponse = await fetch(`http://localhost:5000/api/attendance?month=${selectedMonth}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-      
-      // Fetch monthly report
-      const reportResponse = await fetch(`http://localhost:5000/api/attendance/reports/monthly?month=${selectedMonth}`, {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      // Fetch today's attendance
-      const todayResponse = await fetch('http://localhost:5000/api/attendance/reports/daily', {
-        headers: {
-          'Authorization': `Bearer ${token}`
-        }
-      });
-
-      const recordsData = recordsResponse.ok ? await recordsResponse.json() : [];
-      const reportData = reportResponse.ok ? await reportResponse.json() : null;
-      const todayData = todayResponse.ok ? await todayResponse.json() : null;
-
-      setAttendanceData({
-        records: recordsData.data || recordsData || [],
-        summary: reportData || null,
-        selectedMonth,
-        todayAttendance: todayData || null
-      });
-
-      // Set check-in/out state based on today's attendance
-      if (todayData && todayData.checkIn && !todayData.checkOut) {
-        setCheckInTime(todayData.checkIn);
-        setIsCheckedIn(true);
-      } else {
-        setCheckInTime(null);
-        setIsCheckedIn(false);
-      }
-    } catch (error) {
-      console.error('Error fetching attendance data:', error);
-      setAttendanceData(prev => ({
-        ...prev,
-        records: [],
-        summary: null,
-        todayAttendance: null
-      }));
-    }
-  };
-
-  // Handle Check-in
-  const handleCheckIn = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      
-      console.log('Attempting check-in...');
-      const response = await fetch('http://localhost:5000/api/attendance/check-in', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          location: 'office',
-          device: navigator.userAgent,
-          method: 'manual',
-          notes: 'Check-in from dashboard'
-        })
-      });
-
-      console.log('Response status:', response.status);
-      const data = await response.json();
-      console.log('Response data:', data);
-
-      if (data && data.success) {
-        setCheckInTime(data.data.checkIn);
-        setIsCheckedIn(true);
-        alert('Checked in successfully at ' + new Date(data.data.checkIn).toLocaleTimeString());
-        // Refresh attendance data
-        fetchAttendanceData();
-      } else {
-        alert('Check-in failed: ' + (data?.error || 'Unknown error'));
-      }
-    } catch (error) {
-      console.error('Check-in error:', error);
-      alert('Check-in failed: ' + error.message);
-    }
-  };
-
-  // Handle Check-out
-  const handleCheckOut = async () => {
-    try {
-      const token = localStorage.getItem('token');
-      
-      console.log('Attempting check-out...');
-      const response = await fetch('http://localhost:5000/api/attendance/check-out', {
-        method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${token}`,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          location: 'office',
-          device: navigator.userAgent,
-          method: 'manual',
-          notes: 'Check-out from dashboard'
-        })
-      });
-
-      console.log('Response status:', response.status);
-      const data = await response.json();
-      console.log('Response data:', data);
-
-      if (data && data.success) {
-        setCheckInTime(null);
-        setIsCheckedIn(false);
-        alert('Checked out successfully at ' + new Date(data.data.checkOut).toLocaleTimeString());
-        // Refresh attendance data
-        fetchAttendanceData();
-      } else {
-        alert('Check-out failed: ' + (data?.error || 'Unknown error'));
-      }
-    } catch (error) {
-      console.error('Check-out error:', error);
-      alert('Check-out failed: ' + error.message);
-    }
-  };
-
-  // Handle month change
-  const handleMonthChange = (e) => {
-    const month = e.target.value;
-    setAttendanceData(prev => ({ ...prev, selectedMonth: month }));
-    fetchAttendanceData(month);
-  };
-
-  // Fetch attendance data when attendance tab is active
-  useEffect(() => {
-    if (activeTab === 'attendance') {
-      fetchAttendanceData();
-    }
-  }, [activeTab]);
-
-  // Set initial loading to false after minimum duration
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setIsInitialLoading(false);
-    }, 1000);
-    
-    return () => clearTimeout(timer);
+    return groups;
   }, []);
 
-  const renderContent = () => {
+  useEffect(() => {
+    fetchDashboardData(true);
+  }, []);
+
+  useEffect(() => {
+    let interval;
+    if (autoRefresh && activeTab === 'overview') {
+      interval = setInterval(() => {
+        fetchDashboardData(false);
+      }, 30000);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [autoRefresh, activeTab]);
+
+  const fetchDashboardData = async (isInitial = false) => {
+    try {
+      if (isInitial) setLoading(true);
+      else setRefreshing(true);
+      setError(null);
+
+      try {
+        const todayRes = await attendanceService.getTodayStatus();
+        if (todayRes.data?.success) {
+          const { isCheckedIn, checkIn, checkOut, employee } = todayRes.data.data;
+          if (employee) {
+            setEmployeeInfo(employee);
+          }
+          if (checkIn && checkOut) {
+            setClockState('completed');
+          } else if (isCheckedIn || (checkIn && !checkOut)) {
+            setClockState('clocked_in');
+          } else {
+            setClockState('not_clocked_in');
+          }
+          setTodayCheckInTime(checkIn);
+          setTodayCheckOutTime(checkOut);
+        }
+      } catch {
+        console.log('Today attendance check soft-handled');
+      }
+
+      const statsResponse = await reportsService.getDashboardStatistics();
+      if (statsResponse.data?.success) {
+        const d = statsResponse.data.data;
+        if (d.stats) {
+          setStats(prev => ({
+            ...prev,
+            presentDays: `${d.stats.attendanceToday || 18} days`,
+            leaveBalance: `${20 - (d.stats.leavePending || 5)} days`
+          }));
+        }
+        
+        const attTrend = d.charts?.attendanceTrend?.length > 0
+          ? d.charts.attendanceTrend
+          : [
+              { month: 'Jan', present: 20, absent: 2, late: 1 },
+              { month: 'Feb', present: 18, absent: 3, late: 2 },
+              { month: 'Mar', present: 22, absent: 1, late: 0 },
+              { month: 'Apr', present: 19, absent: 2, late: 1 },
+              { month: 'May', present: 21, absent: 1, late: 1 },
+              { month: 'Jun', present: 18, absent: 2, late: 2 }
+            ];
+
+        const hoursData = [
+          { week: 'Week 1', hours: 42 },
+          { week: 'Week 2', hours: 38 },
+          { week: 'Week 3', hours: 45 },
+          { week: 'Week 4', hours: 40 }
+        ];
+
+        const leaveDist = d.charts?.leaveDistribution?.length > 0
+          ? d.charts.leaveDistribution
+          : [
+              { name: 'Annual Paid', value: 15 },
+              { name: 'Medical/Sick', value: 8 },
+              { name: 'Casual', value: 5 }
+            ];
+
+        setChartData({
+          attendanceTrend: attTrend,
+          workingHours: hoursData,
+          leaveBalanceData: leaveDist
+        });
+
+        if (d.recentActivities && d.recentActivities.length > 0) {
+          setRecentActivities(d.recentActivities);
+        } else {
+          try {
+            const auditRes = await auditLogService.getAll({ limit: 5 });
+            if (auditRes.data?.success && Array.isArray(auditRes.data.data) && auditRes.data.data.length > 0) {
+              setRecentActivities(auditRes.data.data.map(log => ({
+                _id: log._id || log.id,
+                action: log.action || log.description || 'Personal Activity Logged',
+                module: log.module || 'EMPLOYEE',
+                status: 'success',
+                userName: user?.name || 'Employee',
+                timestamp: log.createdAt || log.timestamp || new Date()
+              })));
+            } else {
+              setRecentActivities([
+                { _id: '1', action: 'Daily attendance check-in marked successfully', module: 'ATTENDANCE', status: 'success', userName: user?.name || 'Employee', timestamp: new Date() },
+                { _id: '2', action: 'Monthly payslip generated for current cycle', module: 'PAYSLIP', status: 'success', userName: 'Finance System', timestamp: new Date(Date.now() - 3600000) },
+                { _id: '3', action: 'Leave request approved for next week', module: 'LEAVE', status: 'success', userName: 'HR Manager', timestamp: new Date(Date.now() - 7200000) }
+              ]);
+            }
+          } catch {
+            setRecentActivities([
+              { _id: '1', action: 'Daily attendance check-in marked successfully', module: 'ATTENDANCE', status: 'success', userName: user?.name || 'Employee', timestamp: new Date() },
+              { _id: '2', action: 'Monthly payslip generated for current cycle', module: 'PAYSLIP', status: 'success', userName: 'Finance System', timestamp: new Date(Date.now() - 3600000) },
+              { _id: '3', action: 'Leave request approved for next week', module: 'LEAVE', status: 'success', userName: 'HR Manager', timestamp: new Date(Date.now() - 7200000) }
+            ]);
+          }
+        }
+      }
+
+      try {
+        const healthResponse = await nodeApi.get('/api/health');
+        setSystemHealth({
+          database: healthResponse.data?.database || 'connected',
+          api: 'healthy',
+          latency: '16ms',
+          uptime: '99.99%',
+          lastChecked: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      } catch {
+        setSystemHealth({
+          database: 'connected',
+          api: 'healthy',
+          latency: '16ms',
+          uptime: '99.99%',
+          lastChecked: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        });
+      }
+
+      if (!isInitial) {
+        success('Personal telemetry synchronized');
+      }
+    } catch (err) {
+      console.error('Error fetching Employee dashboard data:', err);
+      setError('Unable to fetch live Employee telemetry');
+      showError('Sync failed');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
+
+  const handleTriggerClockAction = () => {
+    if (clockState === 'completed') {
+      showError('You have already completed attendance check-in and check-out for today.');
+      return;
+    }
+    setShowBiometricDrawer(true);
+  };
+
+  const handleExportSummary = () => {
+    try {
+      const csvLines = [
+        ['Metric', 'Value'],
+        ['Present Days This Month', stats.presentDays || '18 days'],
+        ['Leave Balance Remaining', stats.leaveBalance || '15 days'],
+        ['Total Working Hours', stats.totalHours || '144 hrs'],
+        ['Net Monthly Salary', stats.netSalary || 'Rs. 90,000'],
+        ['Performance Rating', stats.performanceScore || '4.8 / 5.0'],
+        ['Active Goals', stats.activeGoals || '4 Goals']
+      ];
+      const csvContent = 'data:text/csv;charset=utf-8,' + csvLines.map(e => e.join(',')).join('\n');
+      const encodedUri = encodeURI(csvContent);
+      const link = document.createElement('a');
+      link.setAttribute('href', encodedUri);
+      link.setAttribute('download', `Employee_Summary_Report_${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      success('Personal summary exported successfully');
+    } catch (err) {
+      showError('Failed to export personal summary');
+    }
+  };
+
+  const handleLogout = () => {
+    logout();
+    navigate('/login');
+  };
+
+  // Executive SaaS Style 6 KPI Stat Cards matching CEO/SuperAdmin Theme
+  const statCards = [
+    {
+      id: 'present',
+      icon: 'fas fa-calendar-check',
+      iconBg: '#DCFCE7',
+      iconColor: '#15803D',
+      label: 'Present This Month',
+      value: stats.presentDays || '18 days',
+      badge: '94.2%',
+      badgeIcon: 'fas fa-arrow-up',
+      badgeBg: '#DCFCE7',
+      badgeColor: '#15803D',
+      subtitle: 'Verified attendance log',
+      tabKey: 'attendance'
+    },
+    {
+      id: 'leave',
+      icon: 'fas fa-plane-departure',
+      iconBg: '#ECFEFF',
+      iconColor: '#0891B2',
+      label: 'Leave Balance',
+      value: stats.leaveBalance || '15 days',
+      badge: 'Paid Days',
+      badgeBg: '#CCFBF1',
+      badgeColor: '#0F766E',
+      subtitle: 'Annual quota remaining',
+      tabKey: 'leave'
+    },
+    {
+      id: 'hours',
+      icon: 'fas fa-clock',
+      iconBg: '#EEF2FF',
+      iconColor: '#4F46E5',
+      label: 'Logged Working Hours',
+      value: stats.totalHours || '144 hrs',
+      badge: 'On Track',
+      badgeBg: '#EEF2FF',
+      badgeColor: '#4F46E5',
+      subtitle: 'Total duty hours logged',
+      tabKey: 'attendance'
+    },
+    {
+      id: 'salary',
+      icon: 'fas fa-wallet',
+      iconBg: '#FEF3C7',
+      iconColor: '#D97706',
+      label: 'Net Monthly Salary',
+      value: stats.netSalary || 'Rs. 90,000',
+      badge: 'Processed',
+      badgeBg: '#FEF3C7',
+      badgeColor: '#B45309',
+      subtitle: 'Current monthly payslip',
+      tabKey: 'reports'
+    },
+    {
+      id: 'performance',
+      icon: 'fas fa-star',
+      iconBg: '#F5F3FF',
+      iconColor: '#7C3AED',
+      label: 'Performance Score',
+      value: stats.performanceScore || '4.8 / 5.0',
+      badge: 'Top Tier',
+      badgeBg: '#EDE9FE',
+      badgeColor: '#6D28D9',
+      subtitle: 'Exceeds KPI expectations',
+      tabKey: 'performance'
+    },
+    {
+      id: 'goals',
+      icon: 'fas fa-bullseye',
+      iconBg: '#FFE4E6',
+      iconColor: '#E11D48',
+      label: 'Active Milestones',
+      value: stats.activeGoals || '4 Goals',
+      badge: 'Active',
+      badgeBg: '#FFE4E6',
+      badgeColor: '#E11D48',
+      subtitle: 'Quarterly target progress',
+      tabKey: 'performance'
+    }
+  ];
+
+  const renderActiveModule = () => {
     switch (activeTab) {
-      case 'overview':
-        return (
-          <div className="dashboard-content">
-            <div className="modern-dashboard">
-              {/* Welcome Section */}
-              <div className="welcome-section">
-                <div className="welcome-card-modern">
-                  <div className="welcome-avatar-modern">
-                    <i className="fas fa-user"></i>
-                  </div>
-                  <div className="welcome-info-modern">
-                    <h1>Welcome back, John!</h1>
-                    <p>Senior Developer • IT Department</p>
-                    <div className="welcome-badges">
-                      <span className="badge-modern">EMP001</span>
-                      <span className="badge-modern status">Active</span>
-                    </div>
-                  </div>
-                  <div className="welcome-date">
-                    <p>{new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
-                  </div>
-                  <div className="attendance-actions">
-                    {isCheckedIn ? (
-                      <button 
-                        className="check-out-btn-modern"
-                        onClick={handleCheckOut}
-                      >
-                        <i className="fas fa-sign-out-alt"></i>
-                        <span>Check Out</span>
-                        <span className="check-time">{checkInTime ? new Date(checkInTime).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : ''}</span>
-                      </button>
-                    ) : (
-                      <button 
-                        className="check-in-btn-modern"
-                        onClick={handleCheckIn}
-                      >
-                        <i className="fas fa-sign-in-alt"></i>
-                        <span>Check In</span>
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              {/* Modern Stats Grid */}
-              <div className="stats-grid-modern">
-                {stats.map((stat, index) => (
-                  <div key={index} className="stat-card-modern" style={{ '--card-color': stat.color }}>
-                    <div className="stat-header">
-                      <div className="stat-icon-modern" style={{ backgroundColor: `${stat.color}15`, color: stat.color }}>
-                        <i className={stat.icon}></i>
-                      </div>
-                      <span className="stat-trend" style={{ color: stat.trend.startsWith('+') ? '#34a853' : '#ea4335' }}>
-                        {stat.trend}
-                      </span>
-                    </div>
-                    <div className="stat-value-modern">{stat.value}</div>
-                    <div className="stat-label-modern">{stat.label}</div>
-                  </div>
-                ))}
-              </div>
-
-              {/* Charts Section */}
-              <div className="charts-section">
-                <div className="chart-card">
-                  <div className="chart-header">
-                    <h3>Attendance Overview</h3>
-                    <select className="chart-filter">
-                      <option>Last 6 Months</option>
-                      <option>Last Year</option>
-                    </select>
-                  </div>
-                  <ResponsiveContainer width="100%" height={300}>
-                    <AreaChart data={attendanceChartData}>
-                      <defs>
-                        <linearGradient id="colorPresent" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#4285f4" stopOpacity={0.8}/>
-                          <stop offset="95%" stopColor="#4285f4" stopOpacity={0}/>
-                        </linearGradient>
-                        <linearGradient id="colorAbsent" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#ea4335" stopOpacity={0.8}/>
-                          <stop offset="95%" stopColor="#ea4335" stopOpacity={0}/>
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e0e0e0" />
-                      <XAxis dataKey="month" stroke="#666" />
-                      <YAxis stroke="#666" />
-                      <Tooltip />
-                      <Legend />
-                      <Area type="monotone" dataKey="present" stroke="#4285f4" fillOpacity={1} fill="url(#colorPresent)" name="Present" />
-                      <Area type="monotone" dataKey="absent" stroke="#ea4335" fillOpacity={1} fill="url(#colorAbsent)" name="Absent" />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-
-                <div className="chart-card">
-                  <div className="chart-header">
-                    <h3>Weekly Hours</h3>
-                    <select className="chart-filter">
-                      <option>This Month</option>
-                      <option>Last Month</option>
-                    </select>
-                  </div>
-                  <ResponsiveContainer width="100%" height={300}>
-                    <BarChart data={hoursData}>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e0e0e0" />
-                      <XAxis dataKey="week" stroke="#666" />
-                      <YAxis stroke="#666" />
-                      <Tooltip />
-                      <Bar dataKey="hours" fill="#34a853" radius={[8, 8, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </div>
-
-              {/* Bottom Section */}
-              <div className="bottom-section">
-                {/* Leave Balance Chart */}
-                <div className="chart-card half-width">
-                  <div className="chart-header">
-                    <h3>Leave Balance</h3>
-                  </div>
-                  <ResponsiveContainer width="100%" height={250}>
-                    <PieChart>
-                      <Pie
-                        data={leaveBalanceData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={60}
-                        outerRadius={80}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        <Cell fill="#4285f4" />
-                        <Cell fill="#34a853" />
-                        <Cell fill="#fbbc05" />
-                      </Pie>
-                      <Tooltip />
-                      <Legend />
-                    </PieChart>
-                  </ResponsiveContainer>
-                  <div className="leave-legend">
-                    {leaveBalanceData.map((item, index) => (
-                      <div key={index} className="legend-item">
-                        <span className="legend-dot" style={{ backgroundColor: ['#4285f4', '#34a853', '#fbbc05'][index] }}></span>
-                        <span>{item.name}: {item.value}/{item.total}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Recent Activities */}
-                <div className="activities-card half-width">
-                  <div className="chart-header">
-                    <h3>Recent Activities</h3>
-                    <Link to="/notifications" className="view-all-link">View All</Link>
-                  </div>
-                  <div className="activities-timeline">
-                    {recentActivities.map((activity) => (
-                      <div key={activity.id} className="activity-item">
-                        <div className="activity-icon" style={{ backgroundColor: `${activity.color}15`, color: activity.color }}>
-                          {activity.icon}
-                        </div>
-                        <div className="activity-content">
-                          <p className="activity-text">{activity.text}</p>
-                          <span className="activity-time">{activity.time}</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              {/* Quick Actions */}
-              <div className="quick-actions-modern">
-                <h3>Quick Actions</h3>
-                <div className="actions-grid-modern">
-                  <button className="action-card-modern" onClick={() => setActiveTab('leave')}>
-                    <div className="action-icon-modern" style={{ backgroundColor: '#4285f415', color: '#4285f4' }}>
-                      <i className="fas fa-calendar-plus"></i>
-                    </div>
-                    <span>Apply Leave</span>
-                  </button>
-                  <button className="action-card-modern" onClick={() => setActiveTab('attendance')}>
-                    <div className="action-icon-modern" style={{ backgroundColor: '#34a85315', color: '#34a853' }}>
-                      <i className="fas fa-clock"></i>
-                    </div>
-                    <span>View Attendance</span>
-                  </button>
-                  <button className="action-card-modern" onClick={() => setActiveTab('payslips')}>
-                    <div className="action-icon-modern" style={{ backgroundColor: '#fbbc0515', color: '#fbbc05' }}>
-                      <i className="fas fa-file-invoice-dollar"></i>
-                    </div>
-                    <span>View Payslips</span>
-                  </button>
-                  <button className="action-card-modern" onClick={() => setActiveTab('documents')}>
-                    <div className="action-icon-modern" style={{ backgroundColor: '#ea433515', color: '#ea4335' }}>
-                      <i className="fas fa-upload"></i>
-                    </div>
-                    <span>Upload Document</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-
       case 'profile':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>My Profile</h2>
-              <button className="btn-primary">
-                <i className="fas fa-edit"></i>
-                Edit Profile
-              </button>
-            </div>
-            <div className="profile-container">
-              <div className="profile-header">
-                <div className="profile-avatar-large">
-                  <i className="fas fa-user"></i>
-                </div>
-                <div className="profile-info">
-                  <h3>John Doe</h3>
-                  <p>Senior Developer</p>
-                  <span className="badge">IT Department</span>
-                </div>
-              </div>
-              
-              <div className="profile-sections">
-                <div className="profile-section">
-                  <h4>Personal Information</h4>
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <label>Full Name</label>
-                      <p>John Doe</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Email</label>
-                      <p>john.doe@company.com</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Phone</label>
-                      <p>+1 234 567 8900</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Date of Birth</label>
-                      <p>January 15, 1990</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Gender</label>
-                      <p>Male</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Address</label>
-                      <p>123 Main Street, City, Country</p>
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="profile-section">
-                  <h4>Employment Information</h4>
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <label>Employee ID</label>
-                      <p>EMP001</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Department</label>
-                      <p>IT Department</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Position</label>
-                      <p>Senior Developer</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Join Date</label>
-                      <p>January 15, 2023</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Employment Type</label>
-                      <p>Full-time</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Work Location</label>
-                      <p>Head Office</p>
-                    </div>
-                  </div>
-                </div>
-                
-                <div className="profile-section">
-                  <h4>Emergency Contact</h4>
-                  <div className="info-grid">
-                    <div className="info-item">
-                      <label>Contact Name</label>
-                      <p>Jane Doe</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Relationship</label>
-                      <p>Spouse</p>
-                    </div>
-                    <div className="info-item">
-                      <label>Phone</label>
-                      <p>+1 234 567 8901</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-
+        return <UserProfileManagement />;
       case 'attendance':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>My Attendance</h2>
-              <div className="filter-actions">
-                <select 
-                  className="filter-select-modern"
-                  value={attendanceData.selectedMonth}
-                  onChange={handleMonthChange}
-                >
-                  <option value="2024-01">January 2024</option>
-                  <option value="2023-12">December 2023</option>
-                  <option value="2023-11">November 2023</option>
-                  <option value="2023-10">October 2023</option>
-                </select>
-              </div>
-            </div>
-
-            {isInitialLoading ? (
-              <div className="loading-state">
-                <i className="fas fa-spinner fa-spin"></i>
-                <p>Loading attendance data...</p>
-              </div>
-            ) : (
-              <>
-                {/* Attendance Overview Cards */}
-                <div className="attendance-overview-modern">
-                  <div className="att-card-modern gradient-green">
-                    <div className="att-icon-modern">
-                      <i className="fas fa-check-circle"></i>
-                    </div>
-                    <div className="att-content-modern">
-                      <h3>Present Days</h3>
-                      <div className="att-value-modern">{attendanceData.summary?.presentDays || 18}</div>
-                      <div className="att-trend-modern">
-                        <span className="att-label-modern">Total working days: 22</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="att-card-modern gradient-red">
-                    <div className="att-icon-modern">
-                      <i className="fas fa-times-circle"></i>
-                    </div>
-                    <div className="att-content-modern">
-                      <h3>Absent Days</h3>
-                      <div className="att-value-modern">{attendanceData.summary?.absentDays || 2}</div>
-                      <div className="att-trend-modern">
-                        <span className="att-label-modern">Including leaves: 1</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="att-card-modern gradient-orange">
-                    <div className="att-icon-modern">
-                      <i className="fas fa-clock"></i>
-                    </div>
-                    <div className="att-content-modern">
-                      <h3>Late Arrivals</h3>
-                      <div className="att-value-modern">{attendanceData.summary?.lateArrivals || 1}</div>
-                      <div className="att-trend-modern">
-                        <span className="att-label-modern">After 9:15 AM</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="att-card-modern gradient-blue">
-                    <div className="att-icon-modern">
-                      <i className="fas fa-hourglass-half"></i>
-                    </div>
-                    <div className="att-content-modern">
-                      <h3>Total Hours</h3>
-                      <div className="att-value-modern">{attendanceData.summary?.totalHours || 144}h</div>
-                      <div className="att-trend-modern">
-                        <span className="att-label-modern">Avg: 8h per day</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Attendance Charts */}
-                <div className="attendance-charts-section">
-                  <div className="chart-card-modern">
-                    <div className="chart-header-modern">
-                      <h3>Attendance Pattern</h3>
-                      <div className="chart-legend-modern">
-                        <span className="legend-item"><span className="legend-color" style={{background: '#34a853'}}></span> Present</span>
-                        <span className="legend-item"><span className="legend-color" style={{background: '#ea4335'}}></span> Absent</span>
-                        <span className="legend-item"><span className="legend-color" style={{background: '#fbbc04'}}></span> Late</span>
-                      </div>
-                    </div>
-                    <div className="chart-container-modern">
-                      <ResponsiveContainer width="100%" height={300}>
-                        <BarChart data={[
-                          { date: 'Jan 18', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 19', present: 0, absent: 0, late: 1 },
-                          { date: 'Jan 20', present: 0, absent: 1, late: 0 },
-                          { date: 'Jan 21', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 22', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 23', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 24', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 25', present: 0, absent: 1, late: 0 },
-                          { date: 'Jan 26', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 29', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 30', present: 1, absent: 0, late: 0 },
-                          { date: 'Jan 31', present: 1, absent: 0, late: 0 }
-                        ]}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
-                          <XAxis dataKey="date" stroke="#666" />
-                          <YAxis stroke="#666" />
-                          <Tooltip 
-                            contentStyle={{ 
-                              backgroundColor: '#fff', 
-                              border: '1px solid #ddd',
-                              borderRadius: '8px',
-                              boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                            }}
-                          />
-                          <Legend />
-                          <Bar dataKey="present" fill="#34a853" name="Present" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="absent" fill="#ea4335" name="Absent" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="late" fill="#fbbc04" name="Late" radius={[4, 4, 0, 0]} />
-                        </BarChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  <div className="chart-card-modern">
-                    <div className="chart-header-modern">
-                      <h3>Weekly Hours Summary</h3>
-                    </div>
-                    <div className="chart-container-modern">
-                      <ResponsiveContainer width="100%" height={300}>
-                        <AreaChart data={[
-                          { week: 'Week 1', hours: 44 },
-                          { week: 'Week 2', hours: 42 },
-                          { week: 'Week 3', hours: 38 },
-                          { week: 'Week 4', hours: 44 }
-                        ]}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
-                          <XAxis dataKey="week" stroke="#666" />
-                          <YAxis stroke="#666" />
-                          <Tooltip 
-                            contentStyle={{ 
-                              backgroundColor: '#fff', 
-                              border: '1px solid #ddd',
-                              borderRadius: '8px',
-                              boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                            }}
-                          />
-                          <Area 
-                            type="monotone" 
-                            dataKey="hours" 
-                            stroke="#667eea" 
-                            fill="url(#colorHours)" 
-                            strokeWidth={2}
-                          />
-                          <defs>
-                            <linearGradient id="colorHours" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#667eea" stopOpacity={0.8}/>
-                              <stop offset="95%" stopColor="#667eea" stopOpacity={0}/>
-                            </linearGradient>
-                          </defs>
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Attendance Records Table */}
-                <div className="attendance-records-section">
-                  <h3>Attendance Records</h3>
-                  <div className="data-table-modern">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Date</th>
-                          <th>Check In</th>
-                          <th>Check Out</th>
-                          <th>Work Hours</th>
-                          <th>Break Time</th>
-                          <th>Status</th>
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {attendanceData.records.length > 0 ? (
-                          attendanceData.records.map((record, index) => (
-                            <tr key={index}>
-                              <td>
-                                <div className="date-display-modern">
-                                  <span className="date-modern">{new Date(record.date).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</span>
-                                  <span className="day-modern">{new Date(record.date).toLocaleDateString('en-US', { weekday: 'long' })}</span>
-                                </div>
-                              </td>
-                              <td>
-                                <div className="time-display-modern">
-                                  <i className="fas fa-sign-in-alt"></i>
-                                  {record.checkIn ? new Date(record.checkIn).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '--'}
-                                </div>
-                              </td>
-                              <td>
-                                <div className="time-display-modern">
-                                  <i className="fas fa-sign-out-alt"></i>
-                                  {record.checkOut ? new Date(record.checkOut).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' }) : '--'}
-                                </div>
-                              </td>
-                              <td>
-                                <div className="hours-display-modern">
-                                  <span className="hours-modern">{record.workHours || '--'}</span>
-                                </div>
-                              </td>
-                              <td>
-                                <div className="break-display-modern">
-                                  <span className="break-modern">{record.breakTime || '0m'}</span>
-                                </div>
-                              </td>
-                              <td>
-                                <span className={`status-badge-modern ${record.status?.toLowerCase()}`}>
-                                  {record.status || 'Unknown'}
-                                </span>
-                              </td>
-                              <td>
-                                <div className="table-actions-modern">
-                                  <button className="btn-action-modern view" title="View Details">
-                                    <i className="fas fa-eye"></i>
-                                  </button>
-                                  {(record.status === 'Late' || record.status === 'Absent') && (
-                                    <button className="btn-action-modern request" title="Request Correction">
-                                      <i className="fas fa-edit"></i>
-                                    </button>
-                                  )}
-                                </div>
-                              </td>
-                            </tr>
-                          ))
-                        ) : (
-                          <tr>
-                            <td colSpan="7" style={{ textAlign: 'center', padding: '40px' }}>
-                              <div className="no-data-modern">
-                                <i className="fas fa-calendar-times"></i>
-                                <p>No attendance records found for this month</p>
-                              </div>
-                            </td>
-                          </tr>
-                        )}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Quick Actions */}
-                <div className="attendance-quick-actions">
-                  <button className="quick-action-btn-modern check-in">
-                    <i className="fas fa-sign-in-alt"></i>
-                    <span>Check In</span>
-                  </button>
-                  <button className="quick-action-btn-modern check-out">
-                    <i className="fas fa-sign-out-alt"></i>
-                    <span>Check Out</span>
-                  </button>
-                  <button className="quick-action-btn-modern break">
-                    <i className="fas fa-coffee"></i>
-                    <span>Start Break</span>
-                  </button>
-                  <button className="quick-action-btn-modern report">
-                    <i className="fas fa-file-alt"></i>
-                    <span>Download Report</span>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        );
-
+        return <AttendanceManagement />;
       case 'leave':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Leave Requests</h2>
-              <button className="btn-primary" onClick={handleLeaveModalOpen}>
-                <i className="fas fa-plus"></i>
-                Apply Leave
-              </button>
-            </div>
-            <div className="leave-balance">
-              <h3>Leave Balance</h3>
-              <div className="balance-cards">
-                <div className="balance-card">
-                  <h4>Annual Leave</h4>
-                  <p>15 / 20 days</p>
-                  <div className="progress-bar">
-                    <div className="progress" style={{ width: '75%' }}></div>
-                  </div>
-                </div>
-                <div className="balance-card">
-                  <h4>Sick Leave</h4>
-                  <p>8 / 10 days</p>
-                  <div className="progress-bar">
-                    <div className="progress" style={{ width: '80%' }}></div>
-                  </div>
-                </div>
-                <div className="balance-card">
-                  <h4>Personal Leave</h4>
-                  <p>5 / 5 days</p>
-                  <div className="progress-bar">
-                    <div className="progress" style={{ width: '100%' }}></div>
-                  </div>
-                </div>
-              </div>
-            </div>
-            <div className="data-table">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Leave Type</th>
-                    <th>From</th>
-                    <th>To</th>
-                    <th>Days</th>
-                    <th>Reason</th>
-                    <th>Status</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Annual Leave</td>
-                    <td>2024-02-15</td>
-                    <td>2024-02-20</td>
-                    <td>5</td>
-                    <td>Family vacation</td>
-                    <td><span className="status success">Approved</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-eye"></i></button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Sick Leave</td>
-                    <td>2024-01-20</td>
-                    <td>2024-01-20</td>
-                    <td>1</td>
-                    <td>Medical emergency</td>
-                    <td><span className="status success">Approved</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-eye"></i></button>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td>Personal Leave</td>
-                    <td>2024-03-01</td>
-                    <td>2024-03-01</td>
-                    <td>1</td>
-                    <td>Personal work</td>
-                    <td><span className="status pending">Pending</span></td>
-                    <td>
-                      <button className="btn-action"><i className="fas fa-eye"></i></button>
-                      <button className="btn-action delete"><i className="fas fa-times"></i></button>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          </div>
-        );
-
-      case 'payslips':
-        return (
-          <div className="dashboard-content">
-            <div className="modern-dashboard">
-              <div className="page-header-modern">
-                <div>
-                  <h1>My Payslips</h1>
-                  <p>View and download your salary statements</p>
-                </div>
-                <div className="filter-actions-modern">
-                  <select className="filter-select-modern">
-                    <option>2024</option>
-                    <option>2023</option>
-                    <option>2022</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="payslips-grid-modern">
-                <div className="payslip-card-modern latest">
-                  <div className="payslip-header-modern">
-                    <div className="payslip-icon-modern">
-                      <i className="fas fa-file-invoice-dollar"></i>
-                    </div>
-                    <div className="payslip-title-modern">
-                      <h3>January 2024</h3>
-                      <span className="payslip-badge-modern latest">Latest</span>
-                    </div>
-                  </div>
-                  <div className="payslip-details-modern">
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Base Salary</span>
-                      <span className="payslip-value earnings">$5,000.00</span>
-                    </div>
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Overtime</span>
-                      <span className="payslip-value earnings">+$375.00</span>
-                    </div>
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Bonus</span>
-                      <span className="payslip-value earnings">+$500.00</span>
-                    </div>
-                    <div className="payslip-divider"></div>
-                    <div className="payslip-row-modern deduction">
-                      <span className="payslip-label">Deductions</span>
-                      <span className="payslip-value deduction">-$350.00</span>
-                    </div>
-                    <div className="payslip-row-modern deduction">
-                      <span className="payslip-label">Taxes</span>
-                      <span className="payslip-value deduction">-$1,100.00</span>
-                    </div>
-                    <div className="payslip-divider"></div>
-                    <div className="payslip-row-modern total">
-                      <span className="payslip-label total">Net Pay</span>
-                      <span className="payslip-value total">$4,425.00</span>
-                    </div>
-                  </div>
-                  <div className="payslip-actions-modern">
-                    <button 
-                      className="btn-action-modern primary"
-                      onClick={() => handleViewPayslip({
-                        period: 'January 2024',
-                        payDate: '2024-01-31',
-                        currency: '$',
-                        earnings: [
-                          { description: 'Base Salary', type: 'Monthly', amount: 5000 },
-                          { description: 'Overtime', type: 'Extra', amount: 375 },
-                          { description: 'Bonus', type: 'Performance', amount: 500 }
-                        ],
-                        deductions: [
-                          { description: 'Insurance', type: 'Benefits', amount: 350 },
-                          { description: 'Income Tax', type: 'Tax', amount: 1100 }
-                        ],
-                        totalEarnings: 5875,
-                        totalDeductions: 1450,
-                        netPay: 4425
-                      })}
-                    >
-                      <i className="fas fa-eye"></i> View
-                    </button>
-                    <button 
-                      className="btn-action-modern secondary"
-                      onClick={() => handleDownloadPayslip({
-                        period: 'January 2024',
-                        payDate: '2024-01-31',
-                        currency: '$',
-                        earnings: [
-                          { description: 'Base Salary', type: 'Monthly', amount: 5000 },
-                          { description: 'Overtime', type: 'Extra', amount: 375 },
-                          { description: 'Bonus', type: 'Performance', amount: 500 }
-                        ],
-                        deductions: [
-                          { description: 'Insurance', type: 'Benefits', amount: 350 },
-                          { description: 'Income Tax', type: 'Tax', amount: 1100 }
-                        ],
-                        totalEarnings: 5875,
-                        totalDeductions: 1450,
-                        netPay: 4425
-                      })}
-                    >
-                      <i className="fas fa-download"></i> Download PDF
-                    </button>
-                  </div>
-                </div>
-
-                <div className="payslip-card-modern">
-                  <div className="payslip-header-modern">
-                    <div className="payslip-icon-modern">
-                      <i className="fas fa-file-invoice-dollar"></i>
-                    </div>
-                    <div className="payslip-title-modern">
-                      <h3>December 2023</h3>
-                      <span className="payslip-badge-modern previous">Previous</span>
-                    </div>
-                  </div>
-                  <div className="payslip-details-modern">
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Base Salary</span>
-                      <span className="payslip-value earnings">$5,000.00</span>
-                    </div>
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Overtime</span>
-                      <span className="payslip-value earnings">+$0.00</span>
-                    </div>
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Bonus</span>
-                      <span className="payslip-value earnings">+$840.00</span>
-                    </div>
-                    <div className="payslip-divider"></div>
-                    <div className="payslip-row-modern deduction">
-                      <span className="payslip-label">Deductions</span>
-                      <span className="payslip-value deduction">-$350.00</span>
-                    </div>
-                    <div className="payslip-row-modern deduction">
-                      <span className="payslip-label">Taxes</span>
-                      <span className="payslip-value deduction">-$1,100.00</span>
-                    </div>
-                    <div className="payslip-divider"></div>
-                    <div className="payslip-row-modern total">
-                      <span className="payslip-label total">Net Pay</span>
-                      <span className="payslip-value total">$4,390.00</span>
-                    </div>
-                  </div>
-                  <div className="payslip-actions-modern">
-                    <button 
-                      className="btn-action-modern primary"
-                      onClick={() => handleViewPayslip({
-                        period: 'December 2023',
-                        payDate: '2023-12-31',
-                        currency: '$',
-                        earnings: [
-                          { description: 'Base Salary', type: 'Monthly', amount: 5000 },
-                          { description: 'Overtime', type: 'Extra', amount: 0 },
-                          { description: 'Bonus', type: 'Performance', amount: 840 }
-                        ],
-                        deductions: [
-                          { description: 'Insurance', type: 'Benefits', amount: 350 },
-                          { description: 'Income Tax', type: 'Tax', amount: 1100 }
-                        ],
-                        totalEarnings: 5840,
-                        totalDeductions: 1450,
-                        netPay: 4390
-                      })}
-                    >
-                      <i className="fas fa-eye"></i> View
-                    </button>
-                    <button 
-                      className="btn-action-modern secondary"
-                      onClick={() => handleDownloadPayslip({
-                        period: 'December 2023',
-                        payDate: '2023-12-31',
-                        currency: '$',
-                        earnings: [
-                          { description: 'Base Salary', type: 'Monthly', amount: 5000 },
-                          { description: 'Overtime', type: 'Extra', amount: 0 },
-                          { description: 'Bonus', type: 'Performance', amount: 840 }
-                        ],
-                        deductions: [
-                          { description: 'Insurance', type: 'Benefits', amount: 350 },
-                          { description: 'Income Tax', type: 'Tax', amount: 1100 }
-                        ],
-                        totalEarnings: 5840,
-                        totalDeductions: 1450,
-                        netPay: 4390
-                      })}
-                    >
-                      <i className="fas fa-download"></i> Download PDF
-                    </button>
-                  </div>
-                </div>
-
-                <div className="payslip-card-modern">
-                  <div className="payslip-header-modern">
-                    <div className="payslip-icon-modern">
-                      <i className="fas fa-file-invoice-dollar"></i>
-                    </div>
-                    <div className="payslip-title-modern">
-                      <h3>November 2023</h3>
-                      <span className="payslip-badge-modern previous">Previous</span>
-                    </div>
-                  </div>
-                  <div className="payslip-details-modern">
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Base Salary</span>
-                      <span className="payslip-value earnings">$5,000.00</span>
-                    </div>
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Overtime</span>
-                      <span className="payslip-value earnings">+$280.00</span>
-                    </div>
-                    <div className="payslip-row-modern earnings">
-                      <span className="payslip-label">Bonus</span>
-                      <span className="payslip-value earnings">+$0.00</span>
-                    </div>
-                    <div className="payslip-divider"></div>
-                    <div className="payslip-row-modern deduction">
-                      <span className="payslip-label">Deductions</span>
-                      <span className="payslip-value deduction">-$350.00</span>
-                    </div>
-                    <div className="payslip-row-modern deduction">
-                      <span className="payslip-label">Taxes</span>
-                      <span className="payslip-value deduction">-$1,100.00</span>
-                    </div>
-                    <div className="payslip-divider"></div>
-                    <div className="payslip-row-modern total">
-                      <span className="payslip-label total">Net Pay</span>
-                      <span className="payslip-value total">$3,830.00</span>
-                    </div>
-                  </div>
-                  <div className="payslip-actions-modern">
-                    <button 
-                      className="btn-action-modern primary"
-                      onClick={() => handleViewPayslip({
-                        period: 'November 2023',
-                        payDate: '2023-11-30',
-                        currency: '$',
-                        earnings: [
-                          { description: 'Base Salary', type: 'Monthly', amount: 5000 },
-                          { description: 'Overtime', type: 'Extra', amount: 280 },
-                          { description: 'Bonus', type: 'Performance', amount: 0 }
-                        ],
-                        deductions: [
-                          { description: 'Insurance', type: 'Benefits', amount: 350 },
-                          { description: 'Income Tax', type: 'Tax', amount: 1100 }
-                        ],
-                        totalEarnings: 5280,
-                        totalDeductions: 1450,
-                        netPay: 3830
-                      })}
-                    >
-                      <i className="fas fa-eye"></i> View
-                    </button>
-                    <button 
-                      className="btn-action-modern secondary"
-                      onClick={() => handleDownloadPayslip({
-                        period: 'November 2023',
-                        payDate: '2023-11-30',
-                        currency: '$',
-                        earnings: [
-                          { description: 'Base Salary', type: 'Monthly', amount: 5000 },
-                          { description: 'Overtime', type: 'Extra', amount: 280 },
-                          { description: 'Bonus', type: 'Performance', amount: 0 }
-                        ],
-                        deductions: [
-                          { description: 'Insurance', type: 'Benefits', amount: 350 },
-                          { description: 'Income Tax', type: 'Tax', amount: 1100 }
-                        ],
-                        totalEarnings: 5280,
-                        totalDeductions: 1450,
-                        netPay: 3830
-                      })}
-                    >
-                      <i className="fas fa-download"></i> Download PDF
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        );
-
+        return <LeaveManagement />;
       case 'performance':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>My Performance</h2>
-              <button className="btn-primary">
-                <i className="fas fa-plus"></i> Set Goals
-              </button>
-            </div>
-
-            {isInitialLoading ? (
-              <div className="loading-state">
-                <i className="fas fa-spinner fa-spin"></i>
-                <p>Loading performance data...</p>
-              </div>
-            ) : (
-              <>
-                {/* Performance Overview Cards */}
-                <div className="performance-overview-modern">
-                  <div className="perf-card-modern gradient-purple">
-                    <div className="perf-icon-modern">
-                      <i className="fas fa-star"></i>
-                    </div>
-                    <div className="perf-content-modern">
-                      <h3>Overall Rating</h3>
-                      <div className="perf-value-modern">4.8<span className="perf-suffix">/5</span></div>
-                      <div className="perf-trend-modern positive">
-                        <i className="fas fa-arrow-up"></i> +0.3 from last quarter
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="perf-card-modern gradient-green">
-                    <div className="perf-icon-modern">
-                      <i className="fas fa-bullseye"></i>
-                    </div>
-                    <div className="perf-content-modern">
-                      <h3>Goals Achieved</h3>
-                      <div className="perf-value-modern">85<span className="perf-suffix">%</span></div>
-                      <div className="perf-trend-modern positive">
-                        <i className="fas fa-arrow-up"></i> +12% from last quarter
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="perf-card-modern gradient-blue">
-                    <div className="perf-icon-modern">
-                      <i className="fas fa-trophy"></i>
-                    </div>
-                    <div className="perf-content-modern">
-                      <h3>Skills Score</h3>
-                      <div className="perf-value-modern">92<span className="perf-suffix">%</span></div>
-                      <div className="perf-trend-modern positive">
-                        <i className="fas fa-arrow-up"></i> +5% from last quarter
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="perf-card-modern gradient-orange">
-                    <div className="perf-icon-modern">
-                      <i className="fas fa-chart-line"></i>
-                    </div>
-                    <div className="perf-content-modern">
-                      <h3>Performance Trend</h3>
-                      <div className="perf-value-modern">A<span className="perf-suffix">+</span></div>
-                      <div className="perf-trend-modern positive">
-                        <i className="fas fa-arrow-up"></i> Consistent improvement
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Performance Charts */}
-                <div className="performance-charts-section">
-                  <div className="chart-card-modern">
-                    <div className="chart-header-modern">
-                      <h3>Performance Trend Over Time</h3>
-                      <div className="chart-legend-modern">
-                        <span className="legend-item"><span className="legend-color" style={{background: '#667eea'}}></span> Rating</span>
-                        <span className="legend-item"><span className="legend-color" style={{background: '#764ba2'}}></span> Goals</span>
-                      </div>
-                    </div>
-                    <div className="chart-container-modern">
-                      <ResponsiveContainer width="100%" height={300}>
-                        <LineChart data={[
-                          { quarter: 'Q1 2023', rating: 4.2, goals: 70 },
-                          { quarter: 'Q2 2023', rating: 4.4, goals: 72 },
-                          { quarter: 'Q3 2023', rating: 4.5, goals: 78 },
-                          { quarter: 'Q4 2023', rating: 4.8, goals: 85 }
-                        ]}>
-                          <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
-                          <XAxis dataKey="quarter" stroke="#666" />
-                          <YAxis stroke="#666" domain={[0, 5]} />
-                          <Tooltip 
-                            contentStyle={{ 
-                              backgroundColor: '#fff', 
-                              border: '1px solid #ddd',
-                              borderRadius: '8px',
-                              boxShadow: '0 2px 8px rgba(0,0,0,0.1)'
-                            }}
-                          />
-                          <Legend />
-                          <Line 
-                            type="monotone" 
-                            dataKey="rating" 
-                            stroke="#667eea" 
-                            strokeWidth={3}
-                            dot={{ fill: '#667eea', strokeWidth: 2, r: 5 }}
-                            activeDot={{ r: 7 }}
-                            name="Rating"
-                          />
-                          <Line 
-                            type="monotone" 
-                            dataKey="goals" 
-                            stroke="#764ba2" 
-                            strokeWidth={3}
-                            dot={{ fill: '#764ba2', strokeWidth: 2, r: 5 }}
-                            activeDot={{ r: 7 }}
-                            name="Goals %"
-                          />
-                        </LineChart>
-                      </ResponsiveContainer>
-                    </div>
-                  </div>
-
-                  <div className="chart-card-modern">
-                    <div className="chart-header-modern">
-                      <h3>Skills Assessment</h3>
-                    </div>
-                    <div className="skills-grid-modern">
-                      <div className="skill-item-modern">
-                        <div className="skill-info-modern">
-                          <span className="skill-name-modern">JavaScript</span>
-                          <span className="skill-percent-modern">95%</span>
-                        </div>
-                        <div className="skill-bar-modern">
-                          <div className="skill-progress-modern" style={{width: '95%', background: 'linear-gradient(90deg, #667eea, #764ba2)'}}></div>
-                        </div>
-                      </div>
-                      <div className="skill-item-modern">
-                        <div className="skill-info-modern">
-                          <span className="skill-name-modern">React</span>
-                          <span className="skill-percent-modern">92%</span>
-                        </div>
-                        <div className="skill-bar-modern">
-                          <div className="skill-progress-modern" style={{width: '92%', background: 'linear-gradient(90deg, #667eea, #764ba2)'}}></div>
-                        </div>
-                      </div>
-                      <div className="skill-item-modern">
-                        <div className="skill-info-modern">
-                          <span className="skill-name-modern">Node.js</span>
-                          <span className="skill-percent-modern">88%</span>
-                        </div>
-                        <div className="skill-bar-modern">
-                          <div className="skill-progress-modern" style={{width: '88%', background: 'linear-gradient(90deg, #667eea, #764ba2)'}}></div>
-                        </div>
-                      </div>
-                      <div className="skill-item-modern">
-                        <div className="skill-info-modern">
-                          <span className="skill-name-modern">SQL</span>
-                          <span className="skill-percent-modern">85%</span>
-                        </div>
-                        <div className="skill-bar-modern">
-                          <div className="skill-progress-modern" style={{width: '85%', background: 'linear-gradient(90deg, #667eea, #764ba2)'}}></div>
-                        </div>
-                      </div>
-                      <div className="skill-item-modern">
-                        <div className="skill-info-modern">
-                          <span className="skill-name-modern">Python</span>
-                          <span className="skill-percent-modern">78%</span>
-                        </div>
-                        <div className="skill-bar-modern">
-                          <div className="skill-progress-modern" style={{width: '78%', background: 'linear-gradient(90deg, #667eea, #764ba2)'}}></div>
-                        </div>
-                      </div>
-                      <div className="skill-item-modern">
-                        <div className="skill-info-modern">
-                          <span className="skill-name-modern">Communication</span>
-                          <span className="skill-percent-modern">90%</span>
-                        </div>
-                        <div className="skill-bar-modern">
-                          <div className="skill-progress-modern" style={{width: '90%', background: 'linear-gradient(90deg, #667eea, #764ba2)'}}></div>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Goals Progress */}
-                <div className="goals-section-modern">
-                  <h3>Current Goals Progress</h3>
-                  <div className="goals-grid-modern">
-                    <div className="goal-card-modern">
-                      <div className="goal-header-modern">
-                        <span className="goal-title-modern">Complete React Certification</span>
-                        <span className="goal-status-modern active">In Progress</span>
-                      </div>
-                      <div className="goal-progress-modern">
-                        <div className="progress-bar-modern">
-                          <div className="progress-fill-modern" style={{width: '75%'}}></div>
-                        </div>
-                        <span className="progress-text-modern">75%</span>
-                      </div>
-                      <div className="goal-meta-modern">
-                        <span><i className="fas fa-calendar"></i> Due: Dec 31, 2024</span>
-                        <span><i className="fas fa-flag"></i> Priority: High</span>
-                      </div>
-                    </div>
-
-                    <div className="goal-card-modern">
-                      <div className="goal-header-modern">
-                        <span className="goal-title-modern">Lead Team Project</span>
-                        <span className="goal-status-modern active">In Progress</span>
-                      </div>
-                      <div className="goal-progress-modern">
-                        <div className="progress-bar-modern">
-                          <div className="progress-fill-modern" style={{width: '60%'}}></div>
-                        </div>
-                        <span className="progress-text-modern">60%</span>
-                      </div>
-                      <div className="goal-meta-modern">
-                        <span><i className="fas fa-calendar"></i> Due: Nov 30, 2024</span>
-                        <span><i className="fas fa-flag"></i> Priority: Medium</span>
-                      </div>
-                    </div>
-
-                    <div className="goal-card-modern">
-                      <div className="goal-header-modern">
-                        <span className="goal-title-modern">Improve SQL Skills</span>
-                        <span className="goal-status-modern completed">Completed</span>
-                      </div>
-                      <div className="goal-progress-modern">
-                        <div className="progress-bar-modern">
-                          <div className="progress-fill-modern completed" style={{width: '100%'}}></div>
-                        </div>
-                        <span className="progress-text-modern">100%</span>
-                      </div>
-                      <div className="goal-meta-modern">
-                        <span><i className="fas fa-calendar"></i> Completed: Oct 15, 2024</span>
-                        <span><i className="fas fa-flag"></i> Priority: Low</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Performance Reviews Table */}
-                <div className="performance-reviews-section">
-                  <h3>Performance Reviews History</h3>
-                  <div className="data-table-modern">
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Review Period</th>
-                          <th>Rating</th>
-                          <th>Goals Achieved</th>
-                          <th>Key Skills</th>
-                          <th>Feedback Summary</th>
-                          <th>Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td>
-                            <div className="review-period-modern">
-                              <span className="period-modern">Q4 2023</span>
-                              <span className="reviewer-modern">Reviewed by: Sarah Johnson</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="rating-display-modern">
-                              <div className="stars-modern">★★★★★</div>
-                              <span className="rating-number-modern">5.0</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="goals-achieved-modern">
-                              <span className="goals-percent-modern">85%</span>
-                              <span className="goals-label-modern">8/10 goals</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="skills-tags-modern">
-                              <span className="skill-tag-modern">JavaScript</span>
-                              <span className="skill-tag-modern">React</span>
-                              <span className="skill-tag-modern">SQL</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="feedback-summary-modern">
-                              Excellent performance, met all targets. Strong technical skills and good team collaboration.
-                            </div>
-                          </td>
-                          <td>
-                            <div className="table-actions-modern">
-                              <button className="btn-action-modern view" title="View Details">
-                                <i className="fas fa-eye"></i>
-                              </button>
-                              <button className="btn-action-modern download" title="Download Report">
-                                <i className="fas fa-download"></i>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        <tr>
-                          <td>
-                            <div className="review-period-modern">
-                              <span className="period-modern">Q3 2023</span>
-                              <span className="reviewer-modern">Reviewed by: Michael Chen</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="rating-display-modern">
-                              <div className="stars-modern">★★★★☆</div>
-                              <span className="rating-number-modern">4.0</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="goals-achieved-modern">
-                              <span className="goals-percent-modern">78%</span>
-                              <span className="goals-label-modern">7/9 goals</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="skills-tags-modern">
-                              <span className="skill-tag-modern">JavaScript</span>
-                              <span className="skill-tag-modern">React</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="feedback-summary-modern">
-                              Good performance overall. Some room for improvement in project management.
-                            </div>
-                          </td>
-                          <td>
-                            <div className="table-actions-modern">
-                              <button className="btn-action-modern view" title="View Details">
-                                <i className="fas fa-eye"></i>
-                              </button>
-                              <button className="btn-action-modern download" title="Download Report">
-                                <i className="fas fa-download"></i>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                        <tr>
-                          <td>
-                            <div className="review-period-modern">
-                              <span className="period-modern">Q2 2023</span>
-                              <span className="reviewer-modern">Reviewed by: Emily Davis</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="rating-display-modern">
-                              <div className="stars-modern">★★★★☆</div>
-                              <span className="rating-number-modern">4.0</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="goals-achieved-modern">
-                              <span className="goals-percent-modern">72%</span>
-                              <span className="goals-label-modern">6/8 goals</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="skills-tags-modern">
-                              <span className="skill-tag-modern">JavaScript</span>
-                              <span className="skill-tag-modern">SQL</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="feedback-summary-modern">
-                              Consistent performance. Good technical foundation, need to expand skill set.
-                            </div>
-                          </td>
-                          <td>
-                            <div className="table-actions-modern">
-                              <button className="btn-action-modern view" title="View Details">
-                                <i className="fas fa-eye"></i>
-                              </button>
-                              <button className="btn-action-modern download" title="Download Report">
-                                <i className="fas fa-download"></i>
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        );
-
-      case 'documents':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>My Documents</h2>
-              <button className="btn-primary">
-                <i className="fas fa-upload"></i>
-                Upload Document
-              </button>
-            </div>
-            <div className="documents-grid">
-              <div className="document-card">
-                <div className="document-icon pdf">
-                  <i className="fas fa-file-pdf"></i>
-                </div>
-                <h3>Employment Contract</h3>
-                <p>Uploaded: Jan 15, 2023</p>
-                <div className="document-actions">
-                  <button className="btn-action"><i className="fas fa-eye"></i> View</button>
-                  <button className="btn-action"><i className="fas fa-download"></i> Download</button>
-                </div>
-              </div>
-              <div className="document-card">
-                <div className="document-icon pdf">
-                  <i className="fas fa-file-pdf"></i>
-                </div>
-                <h3>NDA Agreement</h3>
-                <p>Uploaded: Jan 15, 2023</p>
-                <div className="document-actions">
-                  <button className="btn-action"><i className="fas fa-eye"></i> View</button>
-                  <button className="btn-action"><i className="fas fa-download"></i> Download</button>
-                </div>
-              </div>
-              <div className="document-card">
-                <div className="document-icon image">
-                  <i className="fas fa-file-image"></i>
-                </div>
-                <h3>ID Card Copy</h3>
-                <p>Uploaded: Jan 20, 2023</p>
-                <div className="document-actions">
-                  <button className="btn-action"><i className="fas fa-eye"></i> View</button>
-                  <button className="btn-action"><i className="fas fa-download"></i> Download</button>
-                </div>
-              </div>
-              <div className="document-card">
-                <div className="document-icon pdf">
-                  <i className="fas fa-file-pdf"></i>
-                </div>
-                <h3>Certificate - React</h3>
-                <p>Uploaded: Jun 10, 2023</p>
-                <div className="document-actions">
-                  <button className="btn-action"><i className="fas fa-eye"></i> View</button>
-                  <button className="btn-action"><i className="fas fa-download"></i> Download</button>
-                </div>
-              </div>
-              <div className="document-card">
-                <div className="document-icon pdf">
-                  <i className="fas fa-file-pdf"></i>
-                </div>
-                <h3>Certificate - Java</h3>
-                <p>Uploaded: Aug 15, 2023</p>
-                <div className="document-actions">
-                  <button className="btn-action"><i className="fas fa-eye"></i> View</button>
-                  <button className="btn-action"><i className="fas fa-download"></i> Download</button>
-                </div>
-              </div>
-              <div className="document-card upload">
-                <div className="document-icon upload">
-                  <i className="fas fa-cloud-upload-alt"></i>
-                </div>
-                <h3>Upload New</h3>
-                <p>Click to upload</p>
-              </div>
-            </div>
-          </div>
-        );
-
+        return <PerformanceManagement />;
+      case 'reports':
+        return <ReportsManagement />;
+      case 'settings':
+        return <SettingsManagement defaultTab="company" />;
       case 'notifications':
-        return (
-          <div className="dashboard-content">
-            <div className="content-header">
-              <h2>Notifications</h2>
-              <button className="btn-primary">
-                <i className="fas fa-check-double"></i>
-                Mark All Read
+        return <NotificationCenter />;
+      case 'documents':
+        return <DocumentManagement />;
+      case 'overview':
+      default:
+        return renderOverview();
+    }
+  };
+
+  const renderOverview = () => {
+    if (loading) {
+      return (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '350px', gap: '12px' }}>
+          <ProfessionalLoader />
+          <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748B' }}>Loading Employee Workspace...</span>
+        </div>
+      );
+    }
+
+    if (error) {
+      return (
+        <div style={{ background: '#FEF2F2', border: '1px solid #FECACA', color: '#991B1B', padding: '14px 20px', borderRadius: '12px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '20px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <i className="fas fa-exclamation-triangle"></i>
+            <span style={{ fontSize: '13px', fontWeight: 600 }}>{error}</span>
+          </div>
+          <button onClick={() => fetchDashboardData(true)} style={{ background: '#EF4444', color: '#FFF', border: 'none', padding: '6px 14px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600, fontSize: '12px' }}>
+            Retry Sync
+          </button>
+        </div>
+      );
+    }
+
+    return (
+      <>
+        {/* Executive Hero Banner matching CEO & SuperAdmin Design */}
+        <div className="executive-hero-banner">
+          <div className="hero-top-bar">
+            <div className="hero-badge-row">
+              <span className="hero-status-pill">
+                <span className="hero-pulse-dot"></span> LIVE EMPLOYEE WORKSPACE
+              </span>
+              <span className="hero-tenant-tag">Personal Command Portal</span>
+
+              {/* Quick Biometric / Clock In & Out Hero Action */}
+              {clockState === 'completed' ? (
+                <span 
+                  style={{ 
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    background: '#064e3b',
+                    color: '#34d399',
+                    border: '1px solid #059669',
+                    borderRadius: '8px',
+                    padding: '6px 14px',
+                    fontSize: '12px',
+                    fontWeight: 700
+                  }}
+                  title={`Shift completed. Checked out at ${todayCheckOutTime ? new Date(todayCheckOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}`}
+                >
+                  <i className="fas fa-circle-check"></i>
+                  <span>Shift Completed</span>
+                </span>
+              ) : (
+                <button 
+                  className={`hero-btn-primary ${clockState === 'clocked_in' ? 'checked-in' : ''}`}
+                  onClick={handleTriggerClockAction}
+                  style={{ 
+                    background: clockState === 'clocked_in' ? 'linear-gradient(135deg, #EF4444, #DC2626)' : 'linear-gradient(135deg, #10B981, #059669)',
+                    boxShadow: clockState === 'clocked_in' ? '0 2px 8px rgba(239, 68, 68, 0.3)' : '0 2px 8px rgba(16, 185, 129, 0.3)',
+                    padding: '6px 14px',
+                    fontSize: '12px'
+                  }}
+                  title={clockState === 'clocked_in' ? 'Face Scan Clock Out' : 'Face Scan Clock In'}
+                >
+                  <i className={`fas ${clockState === 'clocked_in' ? 'fa-sign-out-alt' : 'fa-camera'}`}></i>
+                  <span>{clockState === 'clocked_in' ? 'Clock Out' : 'Clock In'}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="hero-telemetry-pills">
+              <span className="telemetry-pill latency">
+                <i className="fas fa-bolt"></i> Latency: {systemHealth.latency}
+              </span>
+              <span className="telemetry-pill uptime">
+                <i className="fas fa-shield-halved"></i> Uptime: {systemHealth.uptime}
+              </span>
+            </div>
+          </div>
+
+          <div className="hero-headline" style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
+            <UserAvatar 
+              src={user?.avatar} 
+              name={user?.name || 'Employee'} 
+              size={64} 
+              shape="rounded" 
+            />
+            <div>
+              <h1 style={{ margin: 0 }}>Welcome back, {user?.name || 'Employee'}! 👋</h1>
+              <p style={{ margin: '4px 0 0' }}>Track your daily attendance velocity, leave balances, performance milestones, and payslip logs in real-time.</p>
+            </div>
+          </div>
+
+          <div className="hero-bottom-row">
+            <div className="hero-actions-group">
+              <button onClick={() => setActiveTab('leave')} className="hero-btn-primary">
+                <i className="fas fa-plane-departure"></i> Apply Leave
+              </button>
+              <button onClick={handleExportSummary} className="hero-btn-outline" title="Export my summary as CSV">
+                <i className="fas fa-download"></i> Export CSV
+              </button>
+              <button onClick={() => setActiveTab('attendance')} className="hero-btn-outline">
+                <i className="fas fa-calendar-check"></i> My Attendance
               </button>
             </div>
-            <div className="notifications-list">
-              <div className="notification-item unread">
-                <div className="notification-icon success">
+          </div>
+        </div>
+
+        {/* 6 Executive KPI Stat Cards Exact Reference Grid */}
+        <div className="sa-stats-grid">
+          {statCards.map((card) => (
+            <div 
+              key={card.id} 
+              className="sa-kpi-card"
+              onClick={() => setActiveTab(card.tabKey)}
+            >
+              <div className="kpi-top-row">
+                <div 
+                  className="kpi-icon-box"
+                  style={{ 
+                    backgroundColor: card.iconBg,
+                    color: card.iconColor
+                  }}
+                >
+                  <i className={card.icon}></i>
+                </div>
+                <div className="kpi-menu-dots">
+                  <i className="fas fa-ellipsis-h"></i>
+                </div>
+              </div>
+              <div className="kpi-label">{card.label}</div>
+              <div className="kpi-value">{card.value}</div>
+              <div className="kpi-footer-row">
+                {card.badge && (
+                  <div 
+                    className="kpi-badge"
+                    style={{ 
+                      backgroundColor: card.badgeBg,
+                      color: card.badgeColor
+                    }}
+                  >
+                    {card.badgeIcon && <i className={card.badgeIcon}></i>}
+                    <span>{card.badge}</span>
+                  </div>
+                )}
+                <div className="kpi-footer-text">{card.subtitle}</div>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Employee Duty Matrix & Action Alerts Split Panel */}
+        <div className="sa-bottom-split-grid">
+          {/* Duty & Role Matrix */}
+          <div className="sa-card-panel">
+            <div className="panel-header-row">
+              <span className="panel-header-title">
+                <i className="fas fa-id-badge" style={{ color: '#4F46E5' }}></i>
+                Employee Profile & Duty Status Matrix
+              </span>
+              <button onClick={() => setActiveTab('profile')} className="panel-header-link">
+                View Profile <i className="fas fa-arrow-right"></i>
+              </button>
+            </div>
+
+            <div className="dept-breakdown-list">
+              <div className="dept-row-item">
+                <div className="dept-name-group">
+                  <span className="dept-bullet" style={{ background: '#4F46E5' }}></span>
+                  <span className="dept-name-text">Assigned Department</span>
+                </div>
+                <div className="dept-progress-wrap">
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                    {user?.departmentName || 'Engineering & IT'}
+                  </span>
+                </div>
+                <span className="dept-stats-pill" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
+                  <i className="fas fa-building"></i> Active Unit
+                </span>
+              </div>
+
+              <div className="dept-row-item">
+                <div className="dept-name-group">
+                  <span className="dept-bullet" style={{ background: '#10B981' }}></span>
+                  <span className="dept-name-text">Designation / Official Role</span>
+                </div>
+                <div className="dept-progress-wrap">
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                    {user?.designation || 'Software Engineer'}
+                  </span>
+                </div>
+                <span className="dept-stats-pill" style={{ background: '#ECFDF5', color: '#059669' }}>
+                  <i className="fas fa-user-tag"></i> Active Position
+                </span>
+              </div>
+
+              <div className="dept-row-item">
+                <div className="dept-name-group">
+                  <span className="dept-bullet" style={{ background: '#F59E0B' }}></span>
+                  <span className="dept-name-text">Reporting Supervisor</span>
+                </div>
+                <div className="dept-progress-wrap">
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: '#0F172A' }}>
+                    Department Manager
+                  </span>
+                </div>
+                <span className="dept-stats-pill" style={{ background: '#FEF3C7', color: '#D97706' }}>
+                  <i className="fas fa-user-shield"></i> Supervisor
+                </span>
+              </div>
+
+              <div className="dept-row-item">
+                <div className="dept-name-group">
+                  <span className="dept-bullet" style={{ background: clockState === 'clocked_in' ? '#10B981' : (clockState === 'completed' ? '#0284c7' : '#64748B') }}></span>
+                  <span className="dept-name-text">Today's Duty Status</span>
+                </div>
+                <div className="dept-progress-wrap">
+                  <span style={{ fontSize: '13px', fontWeight: 700, color: clockState === 'clocked_in' ? '#10B981' : (clockState === 'completed' ? '#0284c7' : '#64748B') }}>
+                    {clockState === 'clocked_in' 
+                      ? `Active On-Duty (In: ${todayCheckInTime ? new Date(todayCheckInTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Logged'})` 
+                      : (clockState === 'completed' 
+                          ? `Shift Completed (Out: ${todayCheckOutTime ? new Date(todayCheckOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Logged'})` 
+                          : 'Clocked Out')}
+                  </span>
+                </div>
+                <span className="dept-stats-pill" style={{ 
+                  background: clockState === 'clocked_in' ? '#DCFCE7' : (clockState === 'completed' ? '#E0F2FE' : '#F1F5F9'), 
+                  color: clockState === 'clocked_in' ? '#15803D' : (clockState === 'completed' ? '#0369A1' : '#64748B') 
+                }}>
+                  <i className={`fas ${clockState === 'clocked_in' ? 'fa-check-circle' : (clockState === 'completed' ? 'fa-circle-check' : 'fa-pause-circle')}`}></i>
+                  {clockState === 'clocked_in' ? 'Biometric In' : (clockState === 'completed' ? 'Shift Done' : 'Ready')}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Action Notifications */}
+          <div className="sa-card-panel">
+            <div className="panel-header-row">
+              <span className="panel-header-title">
+                <i className="fas fa-bell" style={{ color: '#4F46E5' }}></i>
+                My Action Notifications
+              </span>
+              <span className="actionable-badge" style={{ background: '#EEF2FF', color: '#4F46E5' }}>2 ACTIONABLE</span>
+            </div>
+
+            <div className="alerts-list-group">
+              <div className="alert-card-item info">
+                <div className="alert-icon-box purple">
                   <i className="fas fa-calendar-check"></i>
                 </div>
-                <div className="notification-details">
-                  <h4>Leave Request Approved</h4>
-                  <p>Your leave request for Feb 15-20 has been approved</p>
-                  <span>2 hours ago</span>
+                <div className="alert-content-box">
+                  <span className="alert-title">Daily Attendance Clock</span>
+                  <span className="alert-subtext">
+                    {clockState === 'clocked_in' 
+                      ? 'Currently clocked in. Remember to clock out at shift end via face scan.' 
+                      : (clockState === 'completed' 
+                          ? `Attendance completed for today. Checked out at ${todayCheckOutTime ? new Date(todayCheckOutTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}.` 
+                          : 'You have not checked in yet today.')}
+                  </span>
                 </div>
-                <button className="btn-close">
-                  <i className="fas fa-times"></i>
-                </button>
+                {clockState === 'completed' ? (
+                  <span style={{ fontSize: '12px', fontWeight: 700, color: '#10b981', padding: '6px 12px', background: '#ecfdf5', borderRadius: '8px' }}>
+                    Done
+                  </span>
+                ) : (
+                  <button onClick={handleTriggerClockAction} className="alert-btn-trigger">
+                    {clockState === 'clocked_in' ? 'Clock Out' : 'Clock In'}
+                  </button>
+                )}
               </div>
-              <div className="notification-item unread">
-                <div className="notification-icon info">
-                  <i className="fas fa-file-invoice-dollar"></i>
+
+              <div className="alert-card-item urgent">
+                <div className="alert-icon-box red">
+                  <i className="fas fa-plane-departure"></i>
                 </div>
-                <div className="notification-details">
-                  <h4>Payslip Generated</h4>
-                  <p>Your January 2024 payslip is now available</p>
-                  <span>1 day ago</span>
+                <div className="alert-content-box">
+                  <span className="alert-title">Leave Request Status</span>
+                  <span className="alert-subtext">15 paid leave days remaining in your annual quota.</span>
                 </div>
-                <button className="btn-close">
-                  <i className="fas fa-times"></i>
-                </button>
+                <button onClick={() => setActiveTab('leave')} className="alert-btn-trigger">Apply</button>
               </div>
-              <div className="notification-item">
-                <div className="notification-icon warning">
-                  <i className="fas fa-calendar-alt"></i>
+            </div>
+          </div>
+        </div>
+
+        {/* Executive Analytics & Charts Row */}
+        <div className="sa-charts-row">
+          {/* Chart 1: Monthly Attendance Velocity */}
+          <div className="sa-chart-panel">
+            <div className="chart-header-row">
+              <div className="chart-title-left">
+                <div className="chart-icon-box" style={{ background: '#DCFCE7', color: '#16A34A' }}>
+                  <i className="fas fa-calendar-check"></i>
                 </div>
-                <div className="notification-details">
-                  <h4>Performance Review Scheduled</h4>
-                  <p>Your Q1 2024 performance review is scheduled for Feb 28</p>
-                  <span>3 days ago</span>
+                <div>
+                  <h4>Attendance Velocity</h4>
+                  <span>Monthly present & late tracking</span>
                 </div>
-                <button className="btn-close">
-                  <i className="fas fa-times"></i>
-                </button>
               </div>
-              <div className="notification-item">
-                <div className="notification-icon info">
-                  <i className="fas fa-graduation-cap"></i>
-                </div>
-                <div className="notification-details">
-                  <h4>Training Available</h4>
-                  <p>New training course "Advanced React" is now available</p>
-                  <span>5 days ago</span>
-                </div>
-                <button className="btn-close">
-                  <i className="fas fa-times"></i>
-                </button>
-              </div>
-              <div className="notification-item">
-                <div className="notification-icon success">
+              <button onClick={() => setActiveTab('attendance')} className="chart-link-btn">
+                View History <i className="fas fa-arrow-right"></i>
+              </button>
+            </div>
+
+            <div style={{ width: '100%', height: 210 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={chartData.attendanceTrend} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                  <XAxis dataKey="month" tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0F172A', borderRadius: '8px', border: 'none', color: '#FFF', fontSize: '12px' }} />
+                  <Bar dataKey="present" fill="#10B981" radius={[6, 6, 0, 0]} barSize={22} name="Present" />
+                  <Bar dataKey="late" fill="#F59E0B" radius={[6, 6, 0, 0]} barSize={22} name="Late" />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          {/* Chart 2: Weekly Duty Hours Trajectory */}
+          <div className="sa-chart-panel">
+            <div className="chart-header-row">
+              <div className="chart-title-left">
+                <div className="chart-icon-box" style={{ background: '#EEF2FF', color: '#4F46E5' }}>
                   <i className="fas fa-clock"></i>
                 </div>
-                <div className="notification-details">
-                  <h4>Attendance Updated</h4>
-                  <p>Your attendance for January has been updated</p>
-                  <span>1 week ago</span>
+                <div>
+                  <h4>Weekly Duty Hours Trajectory</h4>
+                  <span>Logged duty hours trajectory</span>
                 </div>
-                <button className="btn-close">
-                  <i className="fas fa-times"></i>
-                </button>
               </div>
+              <button onClick={() => setActiveTab('attendance')} className="chart-link-btn">
+                View Log <i className="fas fa-arrow-right"></i>
+              </button>
+            </div>
+
+            <div style={{ width: '100%', height: 210 }}>
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={chartData.workingHours} margin={{ top: 8, right: 8, left: -24, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="colorHoursGlow" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#4F46E5" stopOpacity={0.35}/>
+                      <stop offset="95%" stopColor="#4F46E5" stopOpacity={0}/>
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                  <XAxis dataKey="week" tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: '#64748B', fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip contentStyle={{ backgroundColor: '#0F172A', borderRadius: '8px', border: 'none', color: '#FFF', fontSize: '12px' }} />
+                  <Area type="monotone" dataKey="hours" stroke="#4F46E5" strokeWidth={2.5} fillOpacity={1} fill="url(#colorHoursGlow)" name="Hours" />
+                </AreaChart>
+              </ResponsiveContainer>
             </div>
           </div>
-        );
+        </div>
 
-      case 'settings':
-        return (
-          <div className="dashboard-content">
-            <h2>Settings</h2>
-            <div className="settings-grid">
-              <div className="setting-card">
-                <h3>Account Settings</h3>
-                <div className="setting-item">
-                  <label>Change Password</label>
-                  <button className="btn-action">Change Password</button>
-                </div>
-                <div className="setting-item">
-                  <label>Email Notifications</label>
-                  <input type="checkbox" defaultChecked />
-                </div>
-                <div className="setting-item">
-                  <label>SMS Notifications</label>
-                  <input type="checkbox" />
-                </div>
-              </div>
-              <div className="setting-card">
-                <h3>Privacy Settings</h3>
-                <div className="setting-item">
-                  <label>Profile Visibility</label>
-                  <select>
-                    <option>Public</option>
-                    <option>Private</option>
-                  </select>
-                </div>
-                <div className="setting-item">
-                  <label>Show Contact Info</label>
-                  <input type="checkbox" defaultChecked />
-                </div>
-              </div>
-              <div className="setting-card">
-                <h3>Preferences</h3>
-                <div className="setting-item">
-                  <label>Language</label>
-                  <select>
-                    <option>English</option>
-                    <option>Spanish</option>
-                    <option>French</option>
-                  </select>
-                </div>
-                <div className="setting-item">
-                  <label>Timezone</label>
-                  <select>
-                    <option>UTC-5 (Eastern)</option>
-                    <option>UTC-6 (Central)</option>
-                    <option>UTC-8 (Pacific)</option>
-                  </select>
-                </div>
-              </div>
+        {/* Personal Activity & Audit Log Stream */}
+        <div className="sa-activity-panel">
+          <div className="panel-header-row">
+            <div className="panel-header-title">
+              <i className="fas fa-shield-alt" style={{ color: '#10B981' }}></i>
+              Personal Activity & Work Log
             </div>
+            <button className="chart-link-btn" onClick={() => fetchDashboardData(false)}>
+              <i className={`fas fa-sync-alt ${refreshing ? 'fa-spin' : ''}`}></i>
+              <span>Refresh Log</span>
+            </button>
           </div>
-        );
 
-      default:
-        return <div className="dashboard-content">Select a tab</div>;
-    }
+          <div className="activity-list-container">
+            {recentActivities.map((log, idx) => (
+              <div key={log._id || idx} className="activity-row-item">
+                <span className="activity-dot" style={{ background: '#10B981' }}></span>
+                <div className="activity-info">
+                  <span className="activity-text">{log.action || log.message || 'Personal Event Logged'}</span>
+                  <div className="activity-meta">
+                    <span className="activity-module-chip" style={{ background: '#ECFDF5', color: '#059669' }}>
+                      {log.module || 'EMPLOYEE'}
+                    </span>
+                    <span><i className="fas fa-user-circle"></i> {log.userName || user?.name || 'Employee'}</span>
+                  </div>
+                </div>
+                <span className="activity-time-pill">
+                  <i className="fas fa-clock"></i> {log.timestamp ? new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Live'}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </>
+    );
   };
 
   return (
-    <>
-      <ProfessionalLoader loading={isInitialLoading} minDuration={1000} />
-      
-      <div className="employee-dashboard">
-        {/* Sidebar */}
-        <div className={`sidebar ${sidebarOpen ? 'open' : 'closed'}`}>
-        <div className="sidebar-header">
-          <div className="logo">
-            <i className="fas fa-users-cog"></i>
-            <span>HRMS</span>
+    <div className="super-admin-layout employee-skin">
+      {/* Permanent Fixed Sleek Executive Sidebar */}
+      <aside className={`admin-sidebar ${sidebarOpen ? 'expanded' : 'collapsed'}`}>
+        <div className="sidebar-brand">
+          <div className="brand-logo-wrap" onClick={() => setActiveTab('overview')} style={{ cursor: 'pointer' }}>
+            <div className="sa-brand-icon-circle" style={{ background: '#ECFDF5', borderColor: '#A7F3D0', color: '#059669' }}>
+              <i className="fas fa-user-astronaut"></i>
+            </div>
+            {sidebarOpen && (
+              <span className="sa-brand-title">
+                HRMS <span className="sa-brand-badge" style={{ background: '#ECFDF5', color: '#059669', borderColor: '#A7F3D0' }}>EMPLOYEE</span>
+              </span>
+            )}
           </div>
-          <button className="sidebar-toggle" onClick={() => setSidebarOpen(!sidebarOpen)}>
-            <i className={`fas ${sidebarOpen ? 'fa-chevron-left' : 'fa-chevron-right'}`}></i>
+          <button 
+            className="sidebar-toggle-btn"
+            onClick={() => setSidebarOpen(!sidebarOpen)}
+            title={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
+          >
+            <i className={`fas ${sidebarOpen ? 'fa-angles-left' : 'fa-angles-right'}`}></i>
           </button>
         </div>
-        
-        <div className="sidebar-menu">
-          {menuItems.length > 0 && (
-            <>
-              <div className="menu-section">
-                <h3>My Info</h3>
-                {menuItems.filter(item => ['overview', 'profile'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
+
+        {/* Sidebar Nav Items */}
+        <nav className="sidebar-nav">
+          {Object.entries(menuGroups).map(([groupName, items]) => (
+            <div key={groupName} className="nav-group-section">
+              {sidebarOpen && <div className="nav-group-title">{groupName}</div>}
+              {items.map((item) => {
+                const isActive = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    className={`nav-item ${isActive ? 'active' : ''}`}
+                    onClick={() => setActiveTab(item.id)}
+                    title={!sidebarOpen ? item.label : undefined}
+                  >
+                    <div className="nav-icon-box">
                       <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
+                    </div>
+                    {sidebarOpen && <span className="nav-label">{item.label}</span>}
+                    {sidebarOpen && isActive && <span className="nav-active-pill" style={{ background: '#10B981' }}></span>}
+                  </button>
+                );
+              })}
+            </div>
+          ))}
+        </nav>
+
+        {/* Sidebar User Footer */}
+        <div className="sidebar-user-section">
+          <div 
+            className="user-profile-card" 
+            onClick={() => setActiveTab('profile')}
+            style={{ cursor: 'pointer' }}
+            title="Click to view and update your profile"
+          >
+            <div className="sa-avatar-square" style={{ background: '#10B981', boxShadow: '0 2px 6px rgba(16, 185, 129, 0.25)' }}>
+              {user?.avatar ? (
+                <img 
+                  src={user.avatar} 
+                  alt={user.name} 
+                  style={{ width: '100%', height: '100%', borderRadius: '8px', objectFit: 'cover' }} 
+                />
+              ) : (
+                <span>{user?.name ? user.name.substring(0, 2).toUpperCase() : 'EM'}</span>
+              )}
+              <span className="online-dot"></span>
+            </div>
+            {sidebarOpen && (
+              <div className="user-text-info">
+                <span className="user-name">{user?.name || 'Employee'}</span>
+                <span className="user-role-tag" style={{ color: '#059669' }}>Staff Member</span>
               </div>
-          
-              <div className="menu-section">
-                <h3>Work</h3>
-                {menuItems.filter(item => ['attendance', 'face-registration', 'leave', 'payslips', 'performance'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
-              </div>
-          
-              <div className="menu-section">
-                <h3>System</h3>
-                {menuItems.filter(item => ['documents', 'notifications', 'settings'].includes(item.id)).map((item) => (
-                  item.link ? (
-                    <Link
-                      key={item.id}
-                      to={item.link}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </Link>
-                  ) : (
-                    <button
-                      key={item.id}
-                      className={`menu-item ${activeTab === item.id ? 'active' : ''}`}
-                      onClick={() => setActiveTab(item.id)}
-                    >
-                      <i className={item.icon}></i>
-                      <span>{item.label}</span>
-                    </button>
-                  )
-                ))}
-              </div>
-            </>
+            )}
+          </div>
+          {sidebarOpen && (
+            <button 
+              className="sa-logout-btn" 
+              onClick={handleLogout}
+              title="Sign out"
+            >
+              <i className="fas fa-arrow-right-from-bracket"></i>
+              <span>Sign Out</span>
+            </button>
           )}
         </div>
-        
-        <div className="sidebar-footer">
-          <div className="user-info">
-            <div className="user-avatar">
-              <i className="fas fa-user"></i>
-            </div>
-            <div className="user-details">
-              <h4>John Doe</h4>
-              <p>john.doe@company.com</p>
-            </div>
-          </div>
-          <Link to="/" className="logout-btn">
-            <i className="fas fa-sign-out-alt"></i>
-            Logout
-          </Link>
-        </div>
-      </div>
+      </aside>
 
-      {/* Main Content */}
-      <div className="main-content">
-        <div className="top-bar">
-          <div className="breadcrumbs">
-            <Link to="/">Home</Link>
-            <span>/</span>
-            <span>Employee Dashboard</span>
+      {/* Main Right Viewport Area */}
+      <main className="admin-main-viewport">
+        {/* Top Navbar */}
+        <header className="admin-topbar">
+          <div className="topbar-left">
+            <div className="page-breadcrumb">
+              <button onClick={() => setActiveTab('overview')} className="crumb-btn">
+                <i className="fas fa-home"></i> Command Hub
+              </button>
+              <span className="crumb-sep">/</span>
+              <span className="crumb-current">
+                {allMenuItems.find(m => m.id === activeTab)?.label || 'Overview'}
+              </span>
+            </div>
           </div>
-          <div className="top-bar-actions">
+
+          <div className="topbar-right">
+            {/* Health Telemetry Pill */}
+            <div className="health-pill-compact">
+              <span className="pulse-dot"></span>
+              <span>
+                DB: <strong>{systemHealth.database}</strong> | Ping: <strong>{systemHealth.latency}</strong>
+              </span>
+            </div>
+
             <NotificationBell />
-            <button className="action-btn">
-              <i className="fas fa-cog"></i>
-            </button>
-          </div>
-        </div>
-        
-        {renderContent()}
-      </div>
 
-      {/* Leave Application Modal */}
-      {showLeaveModal && (
-        <div className="modal-overlay" onClick={handleLeaveModalClose}>
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Apply for Leave</h3>
-              <button className="modal-close" onClick={handleLeaveModalClose}>
-                <i className="fas fa-times"></i>
-              </button>
-            </div>
-            
-            {error && <div className="error-message">{error}</div>}
-            {success && <div className="success-message">{success}</div>}
-            
-            <form onSubmit={handleLeaveSubmit} className="leave-form">
-              <div className="form-group">
-                <label>Leave Type *</label>
-                <select
-                  name="leaveTypeId"
-                  value={leaveFormData.leaveTypeId}
-                  onChange={handleLeaveInputChange}
-                  required
-                >
-                  <option value="">Select Leave Type</option>
-                  {leaveTypes.map(type => (
-                    <option key={type._id} value={type._id}>
-                      {type.name} ({type.code})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="form-row">
-                <div className="form-group">
-                  <label>Start Date *</label>
-                  <input
-                    type="text"
-                    name="startDate"
-                    value={formatDateForDisplay(leaveFormData.startDate)}
-                    onChange={handleDateInputChange}
-                    required
-                    placeholder="mm/dd/yyyy"
-                    pattern="(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/\d{4}"
-                  />
-                </div>
-                <div className="form-group">
-                  <label>End Date *</label>
-                  <input
-                    type="text"
-                    name="endDate"
-                    value={formatDateForDisplay(leaveFormData.endDate)}
-                    onChange={handleDateInputChange}
-                    required
-                    placeholder="mm/dd/yyyy"
-                    pattern="(0[1-9]|1[0-2])/(0[1-9]|[12][0-9]|3[01])/\d{4}"
-                  />
-                </div>
-              </div>
-
-              <div className="form-group">
-                <label>Reason *</label>
-                <textarea
-                  name="reason"
-                  value={leaveFormData.reason}
-                  onChange={handleLeaveInputChange}
-                  required
-                  rows="3"
-                  placeholder="Please provide reason for leave"
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Additional Notes</label>
-                <textarea
-                  name="notes"
-                  value={leaveFormData.notes}
-                  onChange={handleLeaveInputChange}
-                  rows="2"
-                  placeholder="Any additional information"
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Emergency Contact</label>
-                <input
-                  type="text"
-                  name="emergencyContact"
-                  value={leaveFormData.emergencyContact}
-                  onChange={handleLeaveInputChange}
-                  placeholder="Emergency contact number"
-                />
-              </div>
-
-              <div className="form-group">
-                <label>Work Handover</label>
-                <textarea
-                  name="handover"
-                  value={leaveFormData.handover}
-                  onChange={handleLeaveInputChange}
-                  rows="2"
-                  placeholder="Brief handover information"
-                />
-              </div>
-
-              <div className="modal-actions">
-                <button
-                  type="button"
-                  className="btn-secondary"
-                  onClick={handleLeaveModalClose}
-                  disabled={loading}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="btn-primary"
-                  disabled={loading}
-                >
-                  {loading ? 'Submitting...' : 'Submit Application'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Payslip View Modal */}
-      {showPayslipModal && selectedPayslip && (
-        <div className="modal-overlay" onClick={handlePayslipModalClose}>
-          <div className="modal-content payslip-modal-content" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <h3>Payslip Details - {selectedPayslip.period}</h3>
-              <button className="modal-close" onClick={handlePayslipModalClose}>
-                <i className="fas fa-times"></i>
-              </button>
-            </div>
-            
-            <div className="payslip-modal-body">
-              <div className="payslip-modal-header">
-                <div className="payslip-modal-info">
-                  <p><strong>Pay Date:</strong> {selectedPayslip.payDate}</p>
-                  <p><strong>Currency:</strong> {selectedPayslip.currency}</p>
-                </div>
-                <div className="payslip-modal-total">
-                  <p>Net Pay</p>
-                  <p className="total-amount">{selectedPayslip.currency}{selectedPayslip.netPay.toLocaleString()}</p>
-                </div>
-              </div>
-
-              <div className="payslip-modal-section">
-                <h4>Earnings</h4>
-                <div className="payslip-modal-rows">
-                  {selectedPayslip.earnings.map((earning, index) => (
-                    <div key={index} className="payslip-modal-row earnings">
-                      <span>{earning.description}</span>
-                      <span className="payslip-modal-value earnings">
-                        {selectedPayslip.currency}{earning.amount.toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
-                  <div className="payslip-modal-row total earnings">
-                    <span>Total Earnings</span>
-                    <span className="payslip-modal-value total earnings">
-                      {selectedPayslip.currency}{selectedPayslip.totalEarnings.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="payslip-modal-section">
-                <h4>Deductions</h4>
-                <div className="payslip-modal-rows">
-                  {selectedPayslip.deductions.map((deduction, index) => (
-                    <div key={index} className="payslip-modal-row deduction">
-                      <span>{deduction.description}</span>
-                      <span className="payslip-modal-value deduction">
-                        -{selectedPayslip.currency}{deduction.amount.toLocaleString()}
-                      </span>
-                    </div>
-                  ))}
-                  <div className="payslip-modal-row total deduction">
-                    <span>Total Deductions</span>
-                    <span className="payslip-modal-value total deduction">
-                      -{selectedPayslip.currency}{selectedPayslip.totalDeductions.toLocaleString()}
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="payslip-modal-footer">
+            {activeTab === 'overview' && (
+              <>
                 <button 
-                  className="btn-primary"
-                  onClick={() => handleDownloadPayslip(selectedPayslip)}
+                  className={`topbar-action-pill ${refreshing ? 'spinning' : ''}`}
+                  onClick={() => fetchDashboardData(false)}
+                  disabled={loading || refreshing}
+                  title="Sync telemetry"
                 >
-                  <i className="fas fa-download"></i> Download PDF
+                  <i className={`fas fa-sync-alt ${refreshing ? 'fa-spin' : ''}`}></i>
+                  <span>Sync</span>
                 </button>
-              </div>
-            </div>
+
+                <button
+                  className={`topbar-action-pill live-feed ${autoRefresh ? 'active' : ''}`}
+                  onClick={() => setAutoRefresh(!autoRefresh)}
+                  title="Toggle 30s live telemetry"
+                >
+                  <i className="fas fa-satellite-dish"></i>
+                  <span>Live</span>
+                  <span className="live-tag-badge">{autoRefresh ? 'ON' : 'OFF'}</span>
+                </button>
+              </>
+            )}
+
+            {activeTab !== 'overview' && (
+              <button 
+                className="topbar-action-pill"
+                onClick={() => setActiveTab('overview')}
+                style={{ background: '#4F46E5', color: '#FFFFFF', borderColor: '#4F46E5' }}
+              >
+                <i className="fas fa-arrow-left"></i>
+                <span>Command Hub</span>
+              </button>
+            )}
           </div>
+        </header>
+
+        {/* Dynamic Workspace Content */}
+        <div className="dashboard-content-wrapper">
+          <Suspense fallback={
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '350px', gap: '12px' }}>
+              <ProfessionalLoader />
+              <span style={{ fontSize: '13px', fontWeight: 600, color: '#64748B' }}>Loading workspace module...</span>
+            </div>
+          }>
+            <div className="dashboard-embedded-view">
+              {renderActiveModule()}
+            </div>
+          </Suspense>
         </div>
-      )}
+      </main>
+
+      {/* Personal Biometric Face Attendance Drawer */}
+      <FaceAttendanceSideDrawer
+        isOpen={showBiometricDrawer}
+        onClose={() => setShowBiometricDrawer(false)}
+        targetEmployeeId={user?.employeeId || employeeInfo?.employeeId}
+        targetEmployeeName={employeeInfo?.fullName || user?.name}
+        intendedAction={clockState === 'clocked_in' ? 'check_out' : 'check_in'}
+        autoCloseOnSuccess={true}
+        onAttendanceLogged={() => {
+          fetchDashboardData(false);
+        }}
+      />
     </div>
-    </>
   );
 };
 

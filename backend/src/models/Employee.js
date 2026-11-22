@@ -110,7 +110,7 @@ const employeeSchema = new mongoose.Schema({
   designation: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Designation',
-    required: true
+    default: null
   },
   joiningDate: {
     type: Date,
@@ -277,11 +277,11 @@ const employeeSchema = new mongoose.Schema({
     cnic: {
       number: {
         type: String,
-        required: true
+        default: null
       },
       issueDate: {
         type: Date,
-        required: true
+        default: null
       },
       expiryDate: {
         type: Date,
@@ -299,11 +299,11 @@ const employeeSchema = new mongoose.Schema({
     contract: {
       documentNumber: {
         type: String,
-        required: true
+        default: null
       },
       startDate: {
         type: Date,
-        required: true
+        default: null
       },
       endDate: {
         type: Date,
@@ -322,15 +322,15 @@ const employeeSchema = new mongoose.Schema({
     degree: {
       degreeName: {
         type: String,
-        required: true
+        default: null
       },
       institution: {
         type: String,
-        required: true
+        default: null
       },
       year: {
         type: Number,
-        required: true
+        default: null
       },
       documentFile: {
         type: String,
@@ -393,7 +393,8 @@ const employeeSchema = new mongoose.Schema({
   user: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',
-    required: true
+    required: false,
+    default: null
   },
   reportingManager: {
     type: mongoose.Schema.Types.ObjectId,
@@ -477,6 +478,46 @@ const employeeSchema = new mongoose.Schema({
     type: String,
     enum: ['active', 'inactive', 'suspended'],
     default: 'active'
+  },
+  // Biometric Facial Recognition Data (Mobile-Unlock Grade)
+  biometricData: {
+    isEnrolled: {
+      type: Boolean,
+      default: false
+    },
+    enrolledAt: {
+      type: Date,
+      default: null
+    },
+    sampleCount: {
+      type: Number,
+      default: 0
+    },
+    faceEncodings: [{
+      type: [Number], // 128-dimensional floating point embedding vectors
+      default: []
+    }],
+    templateVector: {
+      type: [Number], // Centroid / averaged normalized unit vector
+      default: []
+    },
+    lastVerifiedAt: {
+      type: Date,
+      default: null
+    },
+    qualityScore: {
+      type: Number,
+      default: 0
+    },
+    enrollmentToken: {
+      type: String,
+      default: null,
+      index: true
+    },
+    enrollmentTokenExpires: {
+      type: Date,
+      default: null
+    }
   },
   createdBy: {
     type: mongoose.Schema.Types.ObjectId,

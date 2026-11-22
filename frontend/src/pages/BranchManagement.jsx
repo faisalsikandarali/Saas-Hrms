@@ -9,8 +9,16 @@ const BranchManagement = () => {
   const [branches, setBranches] = useState([]);
   const [organizations, setOrganizations] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [submitting, setSubmitting] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [editingBranch, setEditingBranch] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [filterStatus, setFilterStatus] = useState('all');
+  const [filterOrg, setFilterOrg] = useState('all');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [mounted, setMounted] = useState(false);
+
   const [formData, setFormData] = useState({
     name: '',
     code: '',
@@ -33,10 +41,9 @@ const BranchManagement = () => {
     headBranch: false,
     branchManager: ''
   });
-  const [error, setError] = useState('');
-  const [success, setSuccess] = useState('');
 
   useEffect(() => {
+    setMounted(true);
     fetchBranches();
     fetchOrganizations();
   }, []);
@@ -44,12 +51,17 @@ const BranchManagement = () => {
   const fetchBranches = async () => {
     try {
       setLoading(true);
+      setError('');
       const response = await branchService.getAll();
-      if (response.data.success) {
-        setBranches(response.data.data.branches || []);
+      if (response && response.data && response.data.success) {
+        setBranches(response.data.data.branches || response.data.data || []);
+      } else {
+        setBranches(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      setError('Failed to fetch branches');
+      console.error('Fetch branches error:', err);
+      setError('Failed to fetch branches: ' + (err.response?.data?.error || err.message || 'Unknown error'));
+      setBranches([]);
     } finally {
       setLoading(false);
     }
@@ -58,11 +70,14 @@ const BranchManagement = () => {
   const fetchOrganizations = async () => {
     try {
       const response = await organizationService.getAll();
-      if (response.data.success) {
-        setOrganizations(response.data.data.organizations || []);
+      if (response && response.data && response.data.success) {
+        setOrganizations(response.data.data.organizations || response.data.data || []);
+      } else {
+        setOrganizations(Array.isArray(response?.data) ? response.data : []);
       }
     } catch (err) {
-      console.error('Failed to fetch organizations');
+      console.error('Failed to fetch organizations:', err);
+      setOrganizations([]);
     }
   };
 
@@ -70,24 +85,24 @@ const BranchManagement = () => {
     const { name, value, type, checked } = e.target;
     
     if (type === 'checkbox') {
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [name]: checked
-      });
+      }));
     } else if (name.includes('.')) {
       const [parent, child] = name.split('.');
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [parent]: {
-          ...formData[parent],
+          ...prev[parent],
           [child]: value
         }
-      });
+      }));
     } else {
-      setFormData({
-        ...formData,
+      setFormData(prev => ({
+        ...prev,
         [name]: value
-      });
+      }));
     }
   };
 
@@ -95,6 +110,7 @@ const BranchManagement = () => {
     e.preventDefault();
     setError('');
     setSuccess('');
+    setSubmitting(true);
 
     try {
       if (editingBranch) {
@@ -112,7 +128,9 @@ const BranchManagement = () => {
       
       setTimeout(() => setSuccess(''), 3000);
     } catch (err) {
-      setError(err.response?.data?.error || 'Operation failed');
+      setError(err.response?.data?.error || 'Operation failed. Please check form inputs.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -205,42 +223,52 @@ const BranchManagement = () => {
   };
 
   const getOrganizationName = (orgId) => {
-    const org = organizations.find(o => o._id === orgId);
-    return org ? org.name : 'Unknown';
+    const id = typeof orgId === 'object' ? orgId?._id : orgId;
+    const org = organizations.find(o => o._id === id);
+    return org ? org.name : (typeof orgId === 'object' && orgId?.name ? orgId.name : 'Unknown Org');
   };
 
-  const getStatusColor = (status) => {
-    switch (status) {
-      case 'active': return '#28a745';
-      case 'inactive': return '#6c757d';
-      case 'suspended': return '#dc3545';
-      default: return '#6c757d';
-    }
-  };
+  const filteredBranches = branches.filter(branch => {
+    const matchesSearch = 
+      (branch.name || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (branch.code || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (branch.address?.city || '').toLowerCase().includes(searchTerm.toLowerCase());
+
+    const matchesStatus = filterStatus === 'all' || branch.status === filterStatus;
+    const orgId = typeof branch.organization === 'object' ? branch.organization?._id : branch.organization;
+    const matchesOrg = filterOrg === 'all' || orgId === filterOrg;
+
+    return matchesSearch && matchesStatus && matchesOrg;
+  });
+
+  if (!mounted) {
+    return (
+      <div className="loading">
+        <i className="fas fa-spinner fa-spin"></i>
+        Loading...
+      </div>
+    );
+  }
 
   if (user?.role !== 'super_admin' && user?.role !== 'hr_manager') {
     return (
       <div className="access-denied">
         <i className="fas fa-lock"></i>
         <h2>Access Denied</h2>
-        <p>You don't have permission to access this page.</p>
+        <p>You don't have permission to access Branch Management.</p>
       </div>
     );
   }
 
   return (
     <div className="branch-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
       <div className="page-header">
         <div className="header-content">
           <h1>
             <i className="fas fa-code-branch"></i>
             Branch Management
           </h1>
-          <p>Manage branches and their configurations</p>
+          <p>Manage office locations, head branches, and regional configurations</p>
         </div>
         <button className="btn-primary" onClick={openModal}>
           <i className="fas fa-plus"></i>
@@ -262,25 +290,62 @@ const BranchManagement = () => {
         </div>
       )}
 
+      {/* Filters Bar */}
+      <div className="filters-bar">
+        <div className="search-box">
+          <i className="fas fa-search"></i>
+          <input
+            type="text"
+            placeholder="Search by branch name, code, or city..."
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+        <div className="filter-group">
+          <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+            <option value="all">All Status</option>
+            <option value="active">Active</option>
+            <option value="inactive">Inactive</option>
+            <option value="suspended">Suspended</option>
+          </select>
+          <select value={filterOrg} onChange={(e) => setFilterOrg(e.target.value)}>
+            <option value="all">All Organizations</option>
+            {organizations.map(org => (
+              <option key={org._id} value={org._id}>{org.name}</option>
+            ))}
+          </select>
+        </div>
+      </div>
+
       {loading ? (
         <div className="loading">
           <i className="fas fa-spinner fa-spin"></i>
           Loading branches...
         </div>
+      ) : error && branches.length === 0 ? (
+        <div className="error-state">
+          <i className="fas fa-exclamation-triangle"></i>
+          <h3>Failed to Load Branches</h3>
+          <p>{error}</p>
+          <button className="btn-primary" onClick={fetchBranches}>
+            <i className="fas fa-redo"></i>
+            Retry Loading
+          </button>
+        </div>
       ) : (
         <div className="branches-grid">
-          {branches.length === 0 ? (
+          {filteredBranches.length === 0 ? (
             <div className="empty-state">
               <i className="fas fa-code-branch"></i>
               <h3>No Branches Found</h3>
-              <p>Create your first branch to get started</p>
+              <p>Create your first office branch to start assigning staff and departments.</p>
               <button className="btn-primary" onClick={openModal}>
                 <i className="fas fa-plus"></i>
                 Create Branch
               </button>
             </div>
           ) : (
-            branches.map((branch) => (
+            filteredBranches.map((branch) => (
               <div key={branch._id} className="branch-card">
                 <div className="card-header">
                   <div className="branch-icon">
@@ -288,19 +353,18 @@ const BranchManagement = () => {
                   </div>
                   <div className="branch-info">
                     <h3>{branch.name}</h3>
-                    <span className="branch-code">{branch.code}</span>
-                    {branch.headBranch && (
-                      <span className="head-badge">
-                        <i className="fas fa-crown"></i>
-                        Head Branch
-                      </span>
-                    )}
+                    <div className="badge-row">
+                      <span className="branch-code">{branch.code}</span>
+                      {branch.headBranch && (
+                        <span className="head-badge">
+                          <i className="fas fa-crown"></i> Head Branch
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="branch-status">
-                    <span 
-                      className="status-badge" 
-                      style={{ backgroundColor: `${getStatusColor(branch.status)}20`, color: getStatusColor(branch.status) }}
-                    >
+                    <span className={`status-badge ${branch.status}`}>
+                      <i className={`fas ${branch.status === 'active' ? 'fa-check-circle' : 'fa-pause-circle'}`}></i>
                       {branch.status}
                     </span>
                   </div>
@@ -308,48 +372,48 @@ const BranchManagement = () => {
 
                 <div className="card-body">
                   <div className="info-row">
-                    <i className="fas fa-building"></i>
-                    <span>{getOrganizationName(branch.organization)}</span>
+                    <i className="fas fa-sitemap"></i>
+                    <span><strong>Organization:</strong> {getOrganizationName(branch.organization)}</span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-map-marker-alt"></i>
                     <span>
-                      {branch.address?.city}, {branch.address?.state}, {branch.address?.country}
+                      {branch.address?.city || branch.address?.state || branch.address?.country
+                        ? `${branch.address?.city || ''}${branch.address?.city && branch.address?.country ? ', ' : ''}${branch.address?.country || ''}`
+                        : 'No location provided'}
                     </span>
                   </div>
                   <div className="info-row">
-                    <i className="fas fa-street-view"></i>
-                    <span>{branch.address?.street}</span>
+                    <i className="fas fa-road"></i>
+                    <span>{branch.address?.street || 'No street specified'}</span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-envelope"></i>
-                    <span>{branch.contact?.email}</span>
+                    <span>{branch.contact?.email || 'No email provided'}</span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-phone"></i>
-                    <span>{branch.contact?.phone}</span>
+                    <span>{branch.contact?.phone || 'No phone number'}</span>
                   </div>
                   <div className="info-row">
                     <i className="fas fa-users"></i>
-                    <span>{branch.employeeCount || 0} Employees</span>
+                    <span>{branch.employeeCount || 0} Employees Assigned</span>
                   </div>
-                  {branch.branchManager && (
-                    <div className="info-row">
-                      <i className="fas fa-user-tie"></i>
-                      <span>Manager: {branch.branchManager.name || 'Not assigned'}</span>
-                    </div>
-                  )}
                 </div>
 
                 <div className="card-footer">
-                  <button className="btn-icon" onClick={() => handleEdit(branch)} title="Edit">
+                  <button className="btn-icon" onClick={() => handleEdit(branch)} title="Edit Branch">
                     <i className="fas fa-edit"></i>
                   </button>
-                  <button className="btn-icon" onClick={() => handleToggleStatus(branch._id)} title="Toggle Status">
-                    <i className="fas fa-power-off"></i>
+                  <button 
+                    className={`btn-icon ${branch.status === 'active' ? 'btn-warning' : 'btn-success'}`}
+                    onClick={() => handleToggleStatus(branch._id)} 
+                    title="Toggle Status"
+                  >
+                    <i className={`fas ${branch.status === 'active' ? 'fa-pause' : 'fa-play'}`}></i>
                   </button>
                   {user?.role === 'super_admin' && (
-                    <button className="btn-icon btn-danger" onClick={() => handleDelete(branch._id)} title="Delete">
+                    <button className="btn-icon btn-danger" onClick={() => handleDelete(branch._id)} title="Delete Branch">
                       <i className="fas fa-trash"></i>
                     </button>
                   )}
@@ -360,12 +424,15 @@ const BranchManagement = () => {
         </div>
       )}
 
-      {/* Modal */}
+      {/* Backdrop Blur Modal */}
       {showModal && (
         <div className="modal-overlay" onClick={closeModal}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
-              <h2>{editingBranch ? 'Edit Branch' : 'Create Branch'}</h2>
+              <div className="header-title">
+                <i className={`fas ${editingBranch ? 'fa-edit' : 'fa-plus-circle'}`}></i>
+                <h2>{editingBranch ? 'Edit Branch' : 'Create Branch'}</h2>
+              </div>
               <button className="btn-close" onClick={closeModal}>
                 <i className="fas fa-times"></i>
               </button>
@@ -373,7 +440,10 @@ const BranchManagement = () => {
 
             <form onSubmit={handleSubmit} className="modal-body">
               <div className="form-section">
-                <h3>Basic Information</h3>
+                <div className="section-title">
+                  <i className="fas fa-info-circle"></i>
+                  <span>Basic Information</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
                     <label>Branch Name *</label>
@@ -383,6 +453,7 @@ const BranchManagement = () => {
                       value={formData.name}
                       onChange={handleInputChange}
                       required
+                      placeholder="e.g. Headquarters North"
                     />
                   </div>
                   <div className="form-group">
@@ -393,11 +464,12 @@ const BranchManagement = () => {
                       value={formData.code}
                       onChange={handleInputChange}
                       required
-                      placeholder="e.g., BR001"
+                      placeholder="e.g. BR001"
                       style={{ textTransform: 'uppercase' }}
                     />
                   </div>
                 </div>
+
                 <div className="form-row">
                   <div className="form-group">
                     <label>Organization *</label>
@@ -417,6 +489,7 @@ const BranchManagement = () => {
                     </select>
                   </div>
                 </div>
+
                 <div className="form-group checkbox-group">
                   <label className="checkbox-label">
                     <input
@@ -425,39 +498,47 @@ const BranchManagement = () => {
                       checked={formData.headBranch}
                       onChange={handleInputChange}
                     />
-                    <span>Mark as Head Branch</span>
+                    <span>Mark as Head Branch (Primary Headquarters)</span>
                   </label>
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Contact Information</h3>
+                <div className="section-title">
+                  <i className="fas fa-envelope"></i>
+                  <span>Contact Information</span>
+                </div>
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Email *</label>
+                    <label>Branch Email *</label>
                     <input
                       type="email"
                       name="contact.email"
                       value={formData.contact.email}
                       onChange={handleInputChange}
                       required
+                      placeholder="branch@company.com"
                     />
                   </div>
                   <div className="form-group">
-                    <label>Phone *</label>
+                    <label>Branch Phone *</label>
                     <input
                       type="tel"
                       name="contact.phone"
                       value={formData.contact.phone}
                       onChange={handleInputChange}
                       required
+                      placeholder="+1 (555) 000-0000"
                     />
                   </div>
                 </div>
               </div>
 
               <div className="form-section">
-                <h3>Address</h3>
+                <div className="section-title">
+                  <i className="fas fa-map-marker-alt"></i>
+                  <span>Address & Location</span>
+                </div>
                 <div className="form-group">
                   <label>Street Address *</label>
                   <input
@@ -466,6 +547,7 @@ const BranchManagement = () => {
                     value={formData.address.street}
                     onChange={handleInputChange}
                     required
+                    placeholder="123 Tech Park"
                   />
                 </div>
                 <div className="form-row">
@@ -477,16 +559,18 @@ const BranchManagement = () => {
                       value={formData.address.city}
                       onChange={handleInputChange}
                       required
+                      placeholder="San Francisco"
                     />
                   </div>
                   <div className="form-group">
-                    <label>State/Province *</label>
+                    <label>State / Province *</label>
                     <input
                       type="text"
                       name="address.state"
                       value={formData.address.state}
                       onChange={handleInputChange}
                       required
+                      placeholder="California"
                     />
                   </div>
                 </div>
@@ -499,6 +583,7 @@ const BranchManagement = () => {
                       value={formData.address.country}
                       onChange={handleInputChange}
                       required
+                      placeholder="USA"
                     />
                   </div>
                   <div className="form-group">
@@ -509,50 +594,28 @@ const BranchManagement = () => {
                       value={formData.address.zipCode}
                       onChange={handleInputChange}
                       required
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <div className="form-section">
-                <h3>Location (Optional)</h3>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Latitude</label>
-                    <input
-                      type="number"
-                      step="any"
-                      value={formData.location.coordinates[0]}
-                      onChange={(e) => {
-                        const newCoords = [...formData.location.coordinates];
-                        newCoords[0] = parseFloat(e.target.value) || 0;
-                        setFormData({ ...formData, location: { coordinates: newCoords } });
-                      }}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Longitude</label>
-                    <input
-                      type="number"
-                      step="any"
-                      value={formData.location.coordinates[1]}
-                      onChange={(e) => {
-                        const newCoords = [...formData.location.coordinates];
-                        newCoords[1] = parseFloat(e.target.value) || 0;
-                        setFormData({ ...formData, location: { coordinates: newCoords } });
-                      }}
+                      placeholder="94105"
                     />
                   </div>
                 </div>
               </div>
 
               <div className="modal-footer">
-                <button type="button" className="btn-secondary" onClick={closeModal}>
+                <button type="button" className="btn-secondary" onClick={closeModal} disabled={submitting}>
                   Cancel
                 </button>
-                <button type="submit" className="btn-primary">
-                  <i className="fas fa-save"></i>
-                  {editingBranch ? 'Update' : 'Create'} Branch
+                <button type="submit" className="btn-primary" disabled={submitting}>
+                  {submitting ? (
+                    <>
+                      <i className="fas fa-spinner fa-spin"></i>
+                      Saving...
+                    </>
+                  ) : (
+                    <>
+                      <i className="fas fa-save"></i>
+                      {editingBranch ? 'Update Branch' : 'Create Branch'}
+                    </>
+                  )}
                 </button>
               </div>
             </form>

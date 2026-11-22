@@ -7,8 +7,6 @@ const {
   generateLeaveReport,
   generatePayrollReport,
   generatePerformanceReport,
-  generateTrainingReport,
-  generateRecruitmentReport,
   getDashboardStatistics,
   getReports,
   exportReport
@@ -20,11 +18,10 @@ router.post('/reports/attendance', authenticate, authorize('super_admin', 'hr_ma
 router.post('/reports/leave', authenticate, authorize('super_admin', 'hr_manager', 'dept_manager'), generateLeaveReport);
 router.post('/reports/payroll', authenticate, authorize('super_admin', 'hr_manager', 'payroll_finance'), generatePayrollReport);
 router.post('/reports/performance', authenticate, authorize('super_admin', 'hr_manager', 'dept_manager'), generatePerformanceReport);
-router.post('/reports/training', authenticate, authorize('super_admin', 'hr_manager'), generateTrainingReport);
-router.post('/reports/recruitment', authenticate, authorize('super_admin', 'hr_manager'), generateRecruitmentReport);
 
 // ============ Dashboard Statistics ============
 router.get('/dashboard/statistics', authenticate, getDashboardStatistics);
+router.get('/dashboard', authenticate, getDashboardStatistics);
 
 // ============ Report Management ============
 router.get('/reports', authenticate, getReports);

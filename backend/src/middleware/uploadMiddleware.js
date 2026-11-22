@@ -9,7 +9,7 @@ if (!fs.existsSync(uploadsDir)) {
 }
 
 // Create module-specific directories
-const modules = ['employee', 'recruitment', 'training', 'payroll', 'leave', 'general'];
+const modules = ['employee', 'payroll', 'leave', 'general'];
 modules.forEach(module => {
   const moduleDir = path.join(uploadsDir, module);
   if (!fs.existsSync(moduleDir)) {

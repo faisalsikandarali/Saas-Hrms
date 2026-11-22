@@ -4,6 +4,7 @@ import { useAuth } from '../context/AuthContext';
 import { payrollService } from '../services/payrollService';
 import { employeeService } from '../services/employeeService';
 import { pdfService } from '../services/pdfService';
+import UserAvatar from '../components/UserAvatar';
 import './PayrollManagement.css';
 
 const PayrollManagement = () => {
@@ -169,9 +170,19 @@ const PayrollManagement = () => {
     resetForm();
   };
 
-  const getEmployeeName = (empId) => {
-    const emp = employees.find(e => e._id === empId);
-    return emp ? `${emp.firstName} ${emp.lastName}` : 'Unknown';
+  const getEmployeeName = (emp) => {
+    if (!emp) return 'Unknown';
+    if (typeof emp === 'object') {
+      const full = emp.fullName || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || emp.name;
+      if (full) return full;
+      if (emp._id) {
+        const found = employees.find(e => (e._id === emp._id || e.id === emp._id));
+        if (found) return found.fullName || `${found.firstName} ${found.lastName}`.trim();
+      }
+      return 'Unknown';
+    }
+    const found = employees.find(e => (e._id === emp || e.id === emp));
+    return found ? (found.fullName || `${found.firstName} ${found.lastName}`.trim()) : 'Unknown';
   };
 
   const getStatusColor = (status) => {
@@ -222,11 +233,6 @@ const PayrollManagement = () => {
 
   return (
     <div className="payroll-management">
-      <Link to="/super-admin" className="back-btn">
-        <i className="fas fa-arrow-left"></i>
-        Back to Dashboard
-      </Link>
-      
       <div className="page-header">
         <div className="header-content">
           <h1>
@@ -353,16 +359,25 @@ const PayrollManagement = () => {
                 </tr>
               </thead>
               <tbody>
-                {filteredRecords.map((record) => (
-                  <tr key={record._id}>
-                    <td>
-                      <div className="employee-cell">
-                        <div className="employee-avatar">
-                          {record.employee?.firstName?.charAt(0)}{record.employee?.lastName?.charAt(0)}
+                {filteredRecords.map((record) => {
+                  const empData = (typeof record.employee === 'object' && record.employee?._id)
+                    ? record.employee
+                    : employees.find(e => e._id === (record.employee?._id || record.employee));
+                  const empPhoto = empData?.profilePhoto || empData?.user?.avatar;
+                  const empName = getEmployeeName(record.employee);
+
+                  return (
+                    <tr key={record._id}>
+                      <td>
+                        <div className="employee-cell" style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <UserAvatar
+                            src={empPhoto}
+                            name={empName}
+                            size="sm"
+                          />
+                          <span style={{ fontWeight: 600 }}>{empName}</span>
                         </div>
-                        <span>{getEmployeeName(record.employee)}</span>
-                      </div>
-                    </td>
+                      </td>
                     <td>
                       <div className="period-cell">
                         <div>{new Date(record.payPeriod?.startDate).toLocaleDateString()}</div>
@@ -417,7 +432,8 @@ const PayrollManagement = () => {
                       </div>
                     </td>
                   </tr>
-                ))}
+                );
+              })}
               </tbody>
             </table>
           )}

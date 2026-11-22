@@ -1,17 +1,24 @@
 import axios from 'axios'
 
-// Get the current hostname (supports both localhost and network access)
+// Get the current hostname (supports localhost, local network IP, and tunnel domains)
 const getBaseUrl = (defaultPort) => {
   const hostname = window.location.hostname
   const protocol = window.location.protocol
-  // If accessing from network, use the same hostname but different port
-  // If localhost, use localhost
+  const isIP = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)
+  const isLocalhost = hostname === 'localhost' || hostname === '127.0.0.1'
+
+  // If accessing from a tunnel domain (like localtunnel or ngrok),
+  // return empty string so relative URLs go through Vite's dev server proxy
+  if (!isIP && !isLocalhost) {
+    return ''
+  }
+
   return `${protocol}//${hostname}:${defaultPort}`
 }
 
 const API_BASE_URL = getBaseUrl(5000)
 const NODE_API_BASE_URL = getBaseUrl(5000)
-const FACE_API_BASE_URL = getBaseUrl(5000)
+const FACE_API_BASE_URL = getBaseUrl(8001)
 
 // Python Backend API
 const pythonApi = axios.create({

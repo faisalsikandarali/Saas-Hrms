@@ -90,11 +90,12 @@ const leaveSchema = new mongoose.Schema({
     approver: {
       type: mongoose.Schema.Types.ObjectId,
       ref: 'Employee',
-      required: true
+      default: null,
+      required: false
     },
     approverRole: {
       type: String,
-      enum: ['dept_manager', 'hr_manager', 'super_admin'],
+      enum: ['dept_manager', 'hr_manager', 'company_admin', 'super_admin'],
       required: true
     },
     status: {

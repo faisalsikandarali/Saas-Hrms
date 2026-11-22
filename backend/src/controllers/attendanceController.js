@@ -3,18 +3,33 @@ const Shift = require('../models/Shift');
 const Employee = require('../models/Employee');
 const NotificationService = require('../services/notificationService');
 
+// Helper to enforce multi-tenant isolation
+const getTenantOrg = (req) => {
+  if (req.user && req.user.role !== 'super_admin' && req.user.organization) {
+    return req.user.organization;
+  }
+  return null;
+};
+
 // Check-in
 const checkIn = async (req, res) => {
   try {
-    const { location, device, ip, method, notes, faceImage } = req.body;
+    const { employee: targetEmpId, shift: requestedShiftId, time, location, device, ip, method, notes, faceImage } = req.body;
     
-    // Get employee from authenticated user (userId is User ID, need to find Employee by user reference)
-    const employee = await Employee.findOne({ user: req.user.userId });
+    // Determine target employee:
+    // If admin or manager provides employee id, use that employee. Otherwise look up current user's employee record.
+    let employee;
+    const isManagerOrAdmin = req.user && ['super_admin', 'company_admin', 'hr_manager', 'dept_manager'].includes(req.user.role);
+    if (targetEmpId && isManagerOrAdmin) {
+      employee = await Employee.findById(targetEmpId);
+    } else {
+      employee = await Employee.findOne({ user: req.user.userId });
+    }
     
     if (!employee) {
       return res.status(404).json({
         success: false,
-        error: 'Employee profile not found for this user'
+        error: 'Employee profile not found'
       });
     }
 
@@ -34,22 +49,38 @@ const checkIn = async (req, res) => {
     if (existingAttendance) {
       return res.status(400).json({
         success: false,
-        error: 'Already checked in for today'
+        error: 'Attendance record already exists for today'
       });
     }
 
     // Get shift details
     let shift = null;
-    if (employee.workSchedule?.shift) {
-      shift = await Shift.findOne({ name: employee.workSchedule.shift });
+    if (requestedShiftId) {
+      shift = await Shift.findById(requestedShiftId);
     }
-
-    // If no shift assigned, use default shift
+    if (!shift && employee.workSchedule?.shift) {
+      shift = await Shift.findOne({
+        organization: employee.organization,
+        $or: [
+          { name: employee.workSchedule.shift },
+          { name: new RegExp(employee.workSchedule.shift, 'i') },
+          { code: new RegExp(employee.workSchedule.shift, 'i') }
+        ]
+      }) || await Shift.findOne({
+        $or: [
+          { name: employee.workSchedule.shift },
+          { name: new RegExp(employee.workSchedule.shift, 'i') },
+          { code: new RegExp(employee.workSchedule.shift, 'i') }
+        ]
+      });
+    }
+    if (!shift && employee.organization) {
+      shift = await Shift.findOne({ organization: employee.organization, isDefault: true })
+           || await Shift.findOne({ organization: employee.organization });
+    }
     if (!shift) {
-      shift = await Shift.findOne({ isDefault: true });
+      shift = await Shift.findOne({ isDefault: true }) || await Shift.findOne({});
     }
-
-    // If still no shift, create a default one
     if (!shift) {
       shift = {
         _id: null,
@@ -71,13 +102,23 @@ const checkIn = async (req, res) => {
       };
     }
 
+    // Parse checkInTime
+    let checkInTime = new Date();
+    if (time) {
+      const [th, tm] = time.split(':');
+      if (th !== undefined && tm !== undefined) {
+        checkInTime = new Date(today);
+        checkInTime.setHours(parseInt(th), parseInt(tm), 0, 0);
+      }
+    }
+
     // Calculate late arrival
-    const checkInTime = new Date();
     const shiftStartTime = new Date(today);
-    const [hours, minutes] = shift.startTime.split(':');
+    const [hours, minutes] = (shift.startTime || '09:00').split(':');
     shiftStartTime.setHours(parseInt(hours), parseInt(minutes), 0, 0);
 
-    const lateMinutes = Math.max(0, Math.floor((checkInTime - shiftStartTime) / 60000) - shift.gracePeriod);
+    const gracePeriod = shift.gracePeriod !== undefined ? shift.gracePeriod : 15;
+    const lateMinutes = Math.max(0, Math.floor((checkInTime - shiftStartTime) / 60000) - gracePeriod);
     const isLate = lateMinutes > 0;
 
     // Create attendance record
@@ -95,17 +136,18 @@ const checkIn = async (req, res) => {
         notes: notes || null,
         faceImage: faceImage || null
       },
+      status: isLate ? 'late' : 'present',
       workingHours: {
-        scheduled: shift.workingHours
+        scheduled: shift.workingHours || 9
       },
       lateArrival: {
         isLate,
         minutes: lateMinutes,
         threshold: shift.attendanceRules?.lateArrivalThreshold || 15
       },
-      branch: employee.branch,
-      department: employee.department,
-      team: employee.team,
+      branch: employee.branch || null,
+      department: employee.department || null,
+      team: employee.team || null,
       createdBy: req.user.userId
     });
 
@@ -113,10 +155,9 @@ const checkIn = async (req, res) => {
 
     // Send notification to HR managers about check-in
     try {
-      // Get all HR managers and super admins
       const User = require('../models/User');
       const hrManagers = await User.find({ 
-        role: { $in: ['hr_manager', 'super_admin'] }
+        role: { $in: ['hr_manager', 'company_admin', 'super_admin'] }
       }).select('_id');
       
       const managerIds = hrManagers.map(u => u._id);
@@ -134,9 +175,9 @@ const checkIn = async (req, res) => {
     }
 
     // Populate for response
-    await attendance.populate('employee', 'fullName email');
+    await attendance.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     if (shift._id) {
-      await attendance.populate('shift', 'name code');
+      await attendance.populate('shift', 'name code startTime endTime');
     }
     await attendance.populate('organization', 'name');
 
@@ -161,15 +202,20 @@ const checkIn = async (req, res) => {
 // Check-out
 const checkOut = async (req, res) => {
   try {
-    const { location, device, ip, method, notes } = req.body;
+    const { employee: targetEmpId, time, location, device, ip, method, notes } = req.body;
     
-    // Get employee from authenticated user (userId is User ID, need to find Employee by user reference)
-    const employee = await Employee.findOne({ user: req.user.userId });
+    let employee;
+    const isManagerOrAdmin = req.user && ['super_admin', 'company_admin', 'hr_manager', 'dept_manager'].includes(req.user.role);
+    if (targetEmpId && isManagerOrAdmin) {
+      employee = await Employee.findById(targetEmpId);
+    } else {
+      employee = await Employee.findOne({ user: req.user.userId });
+    }
     
     if (!employee) {
       return res.status(404).json({
         success: false,
-        error: 'Employee profile not found for this user'
+        error: 'Employee profile not found'
       });
     }
 
@@ -193,7 +239,7 @@ const checkOut = async (req, res) => {
       });
     }
 
-    if (attendance.checkOut.time) {
+    if (attendance.checkOut?.time) {
       return res.status(400).json({
         success: false,
         error: 'Already checked out for today'
@@ -201,9 +247,8 @@ const checkOut = async (req, res) => {
     }
 
     // Get shift details
-    let shift = await Shift.findById(attendance.shift);
+    let shift = attendance.shift ? await Shift.findById(attendance.shift) : null;
     if (!shift) {
-      // Use default shift if not found
       shift = {
         endTime: '18:00',
         workingHours: 9,
@@ -219,24 +264,33 @@ const checkOut = async (req, res) => {
       };
     }
 
-    // Calculate working hours and overtime
-    const checkOutTime = new Date();
+    // Parse checkOutTime
+    let checkOutTime = new Date();
+    if (time) {
+      const [th, tm] = time.split(':');
+      if (th !== undefined && tm !== undefined) {
+        checkOutTime = new Date(today);
+        checkOutTime.setHours(parseInt(th), parseInt(tm), 0, 0);
+      }
+    }
+
     const checkInTime = attendance.checkIn.time;
-    const totalMinutes = Math.floor((checkOutTime - checkInTime) / 60000);
+    const totalMinutes = Math.max(0, Math.floor((checkOutTime - checkInTime) / 60000));
     const breakMinutes = attendance.totalBreakDuration || 0;
-    const netMinutes = totalMinutes - breakMinutes;
-    const netHours = netMinutes / 60;
+    const netMinutes = Math.max(0, totalMinutes - breakMinutes);
+    const netHours = +(netMinutes / 60).toFixed(2);
 
     // Calculate early departure
     const shiftEndTime = new Date(today);
-    const [hours, minutes] = shift.endTime.split(':');
+    const [hours, minutes] = (shift.endTime || '18:00').split(':');
     shiftEndTime.setHours(parseInt(hours), parseInt(minutes), 0, 0);
 
-    const earlyMinutes = Math.max(0, Math.floor((shiftEndTime - checkOutTime) / 60000) - shift.gracePeriod);
+    const gracePeriod = shift.gracePeriod !== undefined ? shift.gracePeriod : 15;
+    const earlyMinutes = Math.max(0, Math.floor((shiftEndTime - checkOutTime) / 60000) - gracePeriod);
     const isEarly = earlyMinutes > 0;
 
     // Calculate overtime
-    const scheduledMinutes = shift.workingHours * 60;
+    const scheduledMinutes = (shift.workingHours || 9) * 60;
     const overtimeMinutes = Math.max(0, netMinutes - scheduledMinutes);
     const doubleOvertimeThreshold = (shift.overtimeRules?.doubleOvertimeAfter || 2) * 60;
     
@@ -262,7 +316,8 @@ const checkOut = async (req, res) => {
       notes: notes || null
     };
 
-    attendance.workingHours.actual = totalMinutes / 60;
+    if (!attendance.workingHours) attendance.workingHours = {};
+    attendance.workingHours.actual = +(totalMinutes / 60).toFixed(2);
     attendance.workingHours.net = netHours;
 
     attendance.earlyDeparture = {
@@ -284,11 +339,11 @@ const checkOut = async (req, res) => {
     };
 
     // Determine status
-    if (attendance.lateArrival.isLate && attendance.earlyDeparture.isEarly) {
+    if (attendance.lateArrival?.isLate && isEarly) {
       attendance.status = 'half_day';
-    } else if (attendance.lateArrival.isLate) {
+    } else if (attendance.lateArrival?.isLate) {
       attendance.status = 'late';
-    } else if (attendance.earlyDeparture.isEarly) {
+    } else if (isEarly) {
       attendance.status = 'early_leave';
     } else {
       attendance.status = 'present';
@@ -300,7 +355,7 @@ const checkOut = async (req, res) => {
     try {
       const User = require('../models/User');
       const hrManagers = await User.find({ 
-        role: { $in: ['hr_manager', 'super_admin'] }
+        role: { $in: ['hr_manager', 'company_admin', 'super_admin'] }
       }).select('_id');
       
       const managerIds = hrManagers.map(u => u._id);
@@ -313,9 +368,9 @@ const checkOut = async (req, res) => {
     }
 
     // Populate for response
-    await attendance.populate('employee', 'fullName email');
+    await attendance.populate('employee', 'firstName lastName fullName email employeeId profilePhoto');
     if (shift._id) {
-      await attendance.populate('shift', 'name code');
+      await attendance.populate('shift', 'name code startTime endTime');
     }
 
     res.status(200).json({
@@ -348,31 +403,53 @@ const getAttendanceRecords = async (req, res) => {
       startDate, 
       endDate, 
       page = 1, 
-      limit = 10 
+      limit = 50 
     } = req.query;
     
     const query = {};
-    if (employee) query.employee = employee;
-    if (organization) query.organization = organization;
+    const tenantOrg = getTenantOrg(req);
+    if (tenantOrg) {
+      query.organization = tenantOrg;
+    } else if (organization) {
+      query.organization = organization;
+    }
+
+    // Employee role isolation: employees only see their own attendance records
+    if (req.user && req.user.role === 'employee') {
+      const myEmp = await Employee.findOne({ user: req.user.userId });
+      if (myEmp) {
+        query.employee = myEmp._id;
+      }
+    } else if (employee) {
+      query.employee = employee;
+    }
+
     if (department) query.department = department;
     if (team) query.team = team;
-    if (status) query.status = status;
+    if (status && status !== 'all') query.status = status;
     
     if (startDate && endDate) {
-      query.date = {
-        $gte: new Date(startDate),
-        $lte: new Date(endDate)
-      };
+      const start = new Date(startDate);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(endDate);
+      end.setHours(23, 59, 59, 999);
+      query.date = { $gte: start, $lte: end };
+    } else if (startDate) {
+      const start = new Date(startDate);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(startDate);
+      end.setHours(23, 59, 59, 999);
+      query.date = { $gte: start, $lte: end };
     }
 
     const attendanceRecords = await Attendance.find(query)
-      .populate('employee', 'fullName email')
-      .populate('shift', 'name code')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
+      .populate('shift', 'name code startTime endTime')
       .populate('organization', 'name')
       .populate('branch', 'name')
       .populate('department', 'name')
       .populate('team', 'name')
-      .sort({ date: -1, checkIn: -1 })
+      .sort({ date: -1, 'checkIn.time': -1 })
       .limit(limit * 1)
       .skip((page - 1) * limit);
 
@@ -382,6 +459,7 @@ const getAttendanceRecords = async (req, res) => {
       success: true,
       data: {
         attendanceRecords,
+        attendance: attendanceRecords, // Dual key for backwards & frontend compatibility
         pagination: {
           page: parseInt(page),
           limit: parseInt(limit),
@@ -400,12 +478,204 @@ const getAttendanceRecords = async (req, res) => {
   }
 };
 
+// Get Today's Live Attendance Status for current user
+const getTodayStatus = async (req, res) => {
+  try {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    const employee = await Employee.findOne({ user: req.user.userId });
+    if (!employee) {
+      return res.status(200).json({
+        success: true,
+        data: {
+          isCheckedIn: false,
+          checkIn: null,
+          checkOut: null,
+          attendance: null
+        }
+      });
+    }
+
+    const attendance = await Attendance.findOne({
+      employee: employee._id,
+      date: { $gte: today, $lt: tomorrow }
+    })
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
+      .populate('shift', 'name code startTime endTime');
+
+    const isCheckedIn = !!(attendance && attendance.checkIn?.time && !attendance.checkOut?.time);
+
+    res.status(200).json({
+      success: true,
+      data: {
+        isCheckedIn,
+        checkIn: attendance?.checkIn?.time || null,
+        checkOut: attendance?.checkOut?.time || null,
+        attendance: attendance || null,
+        employee: {
+          employeeId: employee.employeeId,
+          fullName: `${employee.firstName} ${employee.lastName}`,
+          id: employee._id
+        }
+      }
+    });
+  } catch (error) {
+    console.error('❌ Get Today Status Error:', error.message);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to get today status',
+      details: error.message
+    });
+  }
+};
+
+// Get Today's Attendance Summary Metrics
+const getAttendanceSummary = async (req, res) => {
+  try {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+
+    const query = { date: { $gte: today, $lt: tomorrow } };
+    const tenantOrg = getTenantOrg(req);
+    if (tenantOrg) query.organization = tenantOrg;
+
+    const records = await Attendance.find(query);
+    
+    // Total employees count in this tenant/company
+    const empQuery = { status: 'active' };
+    if (tenantOrg) empQuery.organization = tenantOrg;
+    const totalEmployees = await Employee.countDocuments(empQuery);
+
+    const present = records.filter(r => r.status === 'present').length;
+    const late = records.filter(r => r.status === 'late').length;
+    const halfDay = records.filter(r => r.status === 'half_day').length;
+    const earlyLeave = records.filter(r => r.status === 'early_leave').length;
+    const onLeave = records.filter(r => r.status === 'on_leave').length;
+    const absent = Math.max(0, totalEmployees - (present + late + halfDay + earlyLeave + onLeave));
+
+    const totalActualHours = records.reduce((sum, r) => sum + (r.workingHours?.actual || 0), 0);
+    const avgWorkingHours = records.length > 0 ? +(totalActualHours / records.length).toFixed(1) : 0;
+
+    res.status(200).json({
+      success: true,
+      data: {
+        totalEmployees,
+        totalRecords: records.length,
+        present,
+        late,
+        halfDay,
+        earlyLeave,
+        onLeave,
+        absent,
+        avgWorkingHours
+      }
+    });
+  } catch (error) {
+    console.error('❌ Get Attendance Summary Error:', error.message);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to get attendance summary',
+      details: error.message
+    });
+  }
+};
+
+// Export Attendance to CSV
+const exportAttendanceCSV = async (req, res) => {
+  try {
+    const { startDate, endDate, status, department } = req.query;
+    const query = {};
+    const tenantOrg = getTenantOrg(req);
+    if (tenantOrg) query.organization = tenantOrg;
+    if (department) query.department = department;
+    if (status && status !== 'all') query.status = status;
+
+    if (startDate && endDate) {
+      const start = new Date(startDate);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(endDate);
+      end.setHours(23, 59, 59, 999);
+      query.date = { $gte: start, $lte: end };
+    }
+
+    const records = await Attendance.find(query)
+      .populate('employee', 'firstName lastName employeeId')
+      .populate('department', 'name')
+      .populate('shift', 'name')
+      .sort({ date: -1 });
+
+    const csvHeader = 'Employee ID,Full Name,Department,Date,Shift,Check In,Check Out,Working Hours,Method,Status\n';
+    const csvRows = records.map(r => {
+      const empId = r.employee?.employeeId || 'N/A';
+      const name = `"${(r.employee?.firstName || '')} ${(r.employee?.lastName || '')}"`.trim();
+      const dept = `"${r.department?.name || 'General'}"`;
+      const dateStr = r.date ? new Date(r.date).toISOString().split('T')[0] : '';
+      const shiftName = `"${r.shift?.name || 'Standard'}"`;
+      const inTime = r.checkIn?.time ? new Date(r.checkIn.time).toLocaleTimeString() : '-';
+      const outTime = r.checkOut?.time ? new Date(r.checkOut.time).toLocaleTimeString() : '-';
+      const hours = r.workingHours?.actual || 0;
+      const method = r.checkIn?.method || 'manual';
+      const stat = r.status || 'present';
+      return `${empId},${name},${dept},${dateStr},${shiftName},${inTime},${outTime},${hours},${method},${stat}`;
+    }).join('\n');
+
+    res.setHeader('Content-Type', 'text/csv');
+    res.setHeader('Content-Disposition', 'attachment; filename=attendance_report.csv');
+    return res.status(200).send(csvHeader + csvRows);
+  } catch (error) {
+    console.error('❌ Export Attendance CSV Error:', error.message);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to export attendance CSV',
+      details: error.message
+    });
+  }
+};
+
+// Delete Attendance Record
+const deleteAttendanceRecord = async (req, res) => {
+  try {
+    const query = { _id: req.params.id };
+    const tenantOrg = getTenantOrg(req);
+    if (tenantOrg) query.organization = tenantOrg;
+
+    const record = await Attendance.findOneAndDelete(query);
+    if (!record) {
+      return res.status(404).json({
+        success: false,
+        error: 'Attendance record not found'
+      });
+    }
+
+    res.status(200).json({
+      success: true,
+      message: 'Attendance record deleted successfully'
+    });
+  } catch (error) {
+    console.error('❌ Delete Attendance Record Error:', error.message);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to delete attendance record',
+      details: error.message
+    });
+  }
+};
+
 // Get Attendance by ID
 const getAttendanceById = async (req, res) => {
   try {
-    const attendance = await Attendance.findById(req.params.id)
-      .populate('employee', 'fullName email')
-      .populate('shift', 'name code')
+    const query = { _id: req.params.id };
+    const tenantOrg = getTenantOrg(req);
+    if (tenantOrg) query.organization = tenantOrg;
+
+    const attendance = await Attendance.findOne(query)
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
+      .populate('shift', 'name code startTime endTime')
       .populate('organization', 'name')
       .populate('branch', 'name')
       .populate('department', 'name')
@@ -507,13 +777,45 @@ const handleCorrection = async (req, res) => {
     if (status === 'rejected') {
       correction.rejectionReason = rejectionReason;
     } else {
-      // Apply the correction
+      // Apply the correction safely
       if (correction.type === 'check_in') {
-        attendance.checkIn = correction.newValue;
+        if (typeof correction.newValue === 'string') {
+          const [th, tm] = correction.newValue.split(':');
+          if (th !== undefined && tm !== undefined) {
+            const newDate = new Date(attendance.date);
+            newDate.setHours(parseInt(th), parseInt(tm), 0, 0);
+            if (!attendance.checkIn) attendance.checkIn = {};
+            attendance.checkIn.time = newDate;
+          } else {
+            const parsed = new Date(correction.newValue);
+            if (!isNaN(parsed.getTime())) {
+              if (!attendance.checkIn) attendance.checkIn = {};
+              attendance.checkIn.time = parsed;
+            }
+          }
+        } else if (typeof correction.newValue === 'object' && correction.newValue !== null) {
+          attendance.checkIn = { ...attendance.checkIn?.toObject(), ...correction.newValue };
+        }
       } else if (correction.type === 'check_out') {
-        attendance.checkOut = correction.newValue;
+        if (typeof correction.newValue === 'string') {
+          const [th, tm] = correction.newValue.split(':');
+          if (th !== undefined && tm !== undefined) {
+            const newDate = new Date(attendance.date);
+            newDate.setHours(parseInt(th), parseInt(tm), 0, 0);
+            if (!attendance.checkOut) attendance.checkOut = {};
+            attendance.checkOut.time = newDate;
+          } else {
+            const parsed = new Date(correction.newValue);
+            if (!isNaN(parsed.getTime())) {
+              if (!attendance.checkOut) attendance.checkOut = {};
+              attendance.checkOut.time = parsed;
+            }
+          }
+        } else if (typeof correction.newValue === 'object' && correction.newValue !== null) {
+          attendance.checkOut = { ...attendance.checkOut?.toObject(), ...correction.newValue };
+        }
       } else if (correction.type === 'status') {
-        attendance.status = correction.newValue;
+        attendance.status = typeof correction.newValue === 'string' ? correction.newValue : correction.newValue?.status;
       }
     }
 
@@ -644,7 +946,7 @@ const getDailyReport = async (req, res) => {
     }
 
     const attendanceRecords = await Attendance.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('shift', 'name code')
       .populate('department', 'name')
       .populate('team', 'name')
@@ -708,7 +1010,7 @@ const getMonthlyReport = async (req, res) => {
     if (employee) query.employee = employee;
 
     const attendanceRecords = await Attendance.find(query)
-      .populate('employee', 'fullName email')
+      .populate('employee', 'firstName lastName fullName email employeeId profilePhoto')
       .populate('shift', 'name code')
       .populate('department', 'name')
       .sort({ date: 1, employee: 1 });
@@ -778,6 +1080,10 @@ module.exports = {
   checkIn,
   checkOut,
   getAttendanceRecords,
+  getTodayStatus,
+  getAttendanceSummary,
+  exportAttendanceCSV,
+  deleteAttendanceRecord,
   getAttendanceById,
   requestCorrection,
   handleCorrection,
