@@ -2,7 +2,11 @@ const { prisma, withCompat, getTenantOrg } = require('../config/prisma');
 
 const createAuditLog = async (req, res) => {
   try {
-    const orgId = getTenantOrg(req) || req.body.organization || req.user?.organization;
+    let orgId = getTenantOrg(req) || req.body.organization || req.body.organizationId || req.user?.organization;
+    if (!orgId) {
+      const firstOrg = await prisma.organization.findFirst({ select: { id: true } });
+      orgId = firstOrg?.id || null;
+    }
     const auditLog = await prisma.auditLog.create({
       data: {
         organizationId: orgId,

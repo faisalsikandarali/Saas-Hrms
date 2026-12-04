@@ -9,14 +9,28 @@ const createDesignation = async (req, res) => {
     } = req.body;
 
     const orgId = getTenantOrg(req) || organizationId || organization;
+    let deptId = departmentId || department;
+    if (!deptId && orgId) {
+      const firstDept = await prisma.department.findFirst({
+        where: { organizationId: orgId },
+        select: { id: true }
+      });
+      deptId = firstDept?.id || null;
+    }
+    if (!deptId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Department is required to create a designation'
+      });
+    }
 
     const designation = await prisma.designation.create({
       data: {
         title: title?.trim(),
         code: (code || `DES-${Date.now().toString(36)}`).toUpperCase().trim(),
         organizationId: orgId,
-        departmentId: departmentId || department,
-        level: level || 'entry_level',
+        departmentId: deptId,
+        level: String(level || 'entry_level'),
         description: description || null,
         responsibilities: responsibilities || [],
         requirements: requirements || [],

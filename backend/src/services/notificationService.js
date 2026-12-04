@@ -12,12 +12,22 @@ async function getDisplayName(userOrEmpId) {
   return 'Employee';
 }
 
+async function resolveUserId(userOrEmpId) {
+  if (!userOrEmpId) return null;
+  const u = await prisma.user.findUnique({ where: { id: userOrEmpId }, select: { id: true } });
+  if (u) return u.id;
+  const emp = await prisma.employee.findUnique({ where: { id: userOrEmpId }, select: { userId: true } });
+  return emp?.userId || null;
+}
+
 class NotificationService {
   static async createNotification(data) {
     try {
+      const recipientId = await resolveUserId(data.recipientId || data.recipient);
+      if (!recipientId) return null;
       const notification = await prisma.notification.create({
         data: {
-          recipientId: data.recipientId || data.recipient,
+          recipientId,
           title: data.title,
           message: data.message,
           type: data.type,
