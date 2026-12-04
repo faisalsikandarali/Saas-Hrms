@@ -1,7 +1,6 @@
 const DocumentService = require('../services/documentService');
-const Document = require('../models/Document');
 const path = require('path');
-const fs = require('fs');
+const { prisma, withCompat, getTenantOrg } = require('../config/prisma');
 
 // Upload Document
 const uploadDocument = async (req, res) => {
@@ -14,17 +13,18 @@ const uploadDocument = async (req, res) => {
     }
 
     const { organization, employee, module, referenceId, documentType, description, tags, isPublic, expiresAt } = req.body;
+    const orgId = getTenantOrg(req) || organization;
 
     const documentData = {
-      organization,
-      uploadedBy: req.user.userId,
-      employee: employee || null,
-      module,
+      organizationId: orgId,
+      uploadedById: req.user.userId,
+      employeeId: employee || null,
+      module: module || 'general',
       referenceId: referenceId || null,
-      documentType,
+      documentType: documentType || 'other',
       fileName: req.file.filename,
       originalName: req.file.originalname,
-      fileUrl: `/uploads/${module}/${req.file.filename}`,
+      fileUrl: `/uploads/${module || 'general'}/${req.file.filename}`,
       filePath: req.file.path,
       fileSize: req.file.size,
       mimeType: req.file.mimetype,
@@ -40,9 +40,6 @@ const uploadDocument = async (req, res) => {
     };
 
     const document = await DocumentService.createDocument(documentData);
-
-    await document.populate('uploadedBy', 'name email');
-    await document.populate('employee', 'fullName email');
 
     res.status(201).json({
       success: true,
@@ -63,11 +60,13 @@ const uploadDocument = async (req, res) => {
 const getDocuments = async (req, res) => {
   try {
     const { organization, module, employee, referenceId, documentType, status, page = 1, limit = 20 } = req.query;
+    const pageNum = parseInt(page) || 1;
+    const limitNum = parseInt(limit) || 20;
+    const orgId = getTenantOrg(req) || organization;
 
     let documents;
-    
-    if (module) {
-      documents = await DocumentService.getDocumentsByModule(organization, module, {
+    if (module && orgId) {
+      documents = await DocumentService.getDocumentsByModule(orgId, module, {
         employee,
         referenceId,
         documentType
@@ -78,30 +77,38 @@ const getDocuments = async (req, res) => {
         documentType
       });
     } else {
-      const query = { organization };
-      if (status) query.status = status;
-      if (module) query.module = module;
-      if (documentType) query.documentType = documentType;
-      
-      documents = await Document.find(query)
-        .populate('uploadedBy', 'name email')
-        .populate('employee', 'fullName email')
-        .sort({ createdAt: -1 })
-        .limit(limit * 1)
-        .skip((page - 1) * limit);
+      const where = {};
+      if (orgId) where.organizationId = orgId;
+      if (status) where.status = status;
+      if (module) where.module = module;
+      if (documentType) where.documentType = documentType;
+
+      const raw = await prisma.document.findMany({
+        where,
+        include: {
+          uploadedBy: { select: { id: true, name: true, email: true } },
+          employee: { select: { id: true, firstName: true, lastName: true, email: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limitNum,
+        skip: (pageNum - 1) * limitNum
+      });
+      documents = withCompat(raw);
     }
 
-    const total = await Document.countDocuments({ organization, status: 'active' });
+    const countWhere = { status: 'active' };
+    if (orgId) countWhere.organizationId = orgId;
+    const total = await prisma.document.count({ where: countWhere });
 
     res.status(200).json({
       success: true,
       data: {
         documents,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page: pageNum,
+          limit: limitNum,
           total,
-          pages: Math.ceil(total / limit)
+          pages: Math.ceil(total / limitNum)
         }
       }
     });
@@ -119,18 +126,10 @@ const getDocuments = async (req, res) => {
 const getDocumentById = async (req, res) => {
   try {
     const document = await DocumentService.getDocumentById(req.params.id);
-
     if (!document) {
-      return res.status(404).json({
-        success: false,
-        error: 'Document not found'
-      });
+      return res.status(404).json({ success: false, error: 'Document not found' });
     }
-
-    res.status(200).json({
-      success: true,
-      data: { document }
-    });
+    res.status(200).json({ success: true, data: { document } });
   } catch (error) {
     console.error('❌ Get Document Error:', error.message);
     res.status(500).json({
@@ -145,25 +144,13 @@ const getDocumentById = async (req, res) => {
 const downloadDocument = async (req, res) => {
   try {
     const documentId = req.params.id;
-    const userId = req.user.userId;
-    const userRole = req.user.role;
-
-    // Validate access
-    const accessCheck = await DocumentService.validateDocumentAccess(documentId, userId, userRole);
+    const accessCheck = await DocumentService.validateDocumentAccess(documentId, req.user.userId, req.user.role);
     if (!accessCheck.allowed) {
-      return res.status(403).json({
-        success: false,
-        error: accessCheck.reason
-      });
+      return res.status(403).json({ success: false, error: accessCheck.reason });
     }
 
-    // Get file path
-    const { filePath, fileName, mimeType } = await DocumentService.getFilePath(documentId);
-
-    // Increment download count
+    const { filePath, fileName } = await DocumentService.getFilePath(documentId);
     await DocumentService.incrementDownloadCount(documentId);
-
-    // Send file
     res.download(filePath, fileName);
   } catch (error) {
     console.error('❌ Download Document Error:', error.message);
@@ -179,24 +166,16 @@ const downloadDocument = async (req, res) => {
 const updateDocument = async (req, res) => {
   try {
     const { description, tags, isPublic, expiresAt } = req.body;
-
     const updateData = {};
     if (description !== undefined) updateData.description = description;
-    if (tags !== undefined) updateData.tags = tags.split(',').map(tag => tag.trim());
-    if (isPublic !== undefined) updateData.isPublic = isPublic === 'true';
+    if (tags !== undefined) updateData.tags = Array.isArray(tags) ? tags : tags.split(',').map(tag => tag.trim());
+    if (isPublic !== undefined) updateData.isPublic = isPublic === true || isPublic === 'true';
     if (expiresAt !== undefined) updateData.expiresAt = new Date(expiresAt);
 
     const document = await DocumentService.updateDocument(req.params.id, updateData);
-
     if (!document) {
-      return res.status(404).json({
-        success: false,
-        error: 'Document not found'
-      });
+      return res.status(404).json({ success: false, error: 'Document not found' });
     }
-
-    await document.populate('uploadedBy', 'name email');
-    await document.populate('employee', 'fullName email');
 
     res.status(200).json({
       success: true,
@@ -217,14 +196,8 @@ const updateDocument = async (req, res) => {
 const uploadNewVersion = async (req, res) => {
   try {
     if (!req.file) {
-      return res.status(400).json({
-        success: false,
-        error: 'No file uploaded'
-      });
+      return res.status(400).json({ success: false, error: 'No file uploaded' });
     }
-
-    const documentId = req.params.id;
-    const userId = req.user.userId;
 
     const newFileInfo = {
       fileUrl: `/uploads/${req.body.module || 'general'}/${req.file.filename}`,
@@ -236,11 +209,7 @@ const uploadNewVersion = async (req, res) => {
       fileExtension: path.extname(req.file.originalname)
     };
 
-    const document = await DocumentService.createNewVersion(documentId, newFileInfo, userId);
-
-    await document.populate('uploadedBy', 'name email');
-    await document.populate('employee', 'fullName email');
-
+    const document = await DocumentService.createNewVersion(req.params.id, newFileInfo, req.user.userId);
     res.status(200).json({
       success: true,
       message: 'New version uploaded successfully',
@@ -260,18 +229,10 @@ const uploadNewVersion = async (req, res) => {
 const deleteDocument = async (req, res) => {
   try {
     const document = await DocumentService.deleteDocument(req.params.id);
-
     if (!document) {
-      return res.status(404).json({
-        success: false,
-        error: 'Document not found'
-      });
+      return res.status(404).json({ success: false, error: 'Document not found' });
     }
-
-    res.status(200).json({
-      success: true,
-      message: 'Document deleted successfully'
-    });
+    res.status(200).json({ success: true, message: 'Document deleted successfully' });
   } catch (error) {
     console.error('❌ Delete Document Error:', error.message);
     res.status(500).json({
@@ -282,15 +243,11 @@ const deleteDocument = async (req, res) => {
   }
 };
 
-// Hard Delete Document (Admin only)
+// Hard Delete Document
 const hardDeleteDocument = async (req, res) => {
   try {
-    const document = await DocumentService.hardDeleteDocument(req.params.id);
-
-    res.status(200).json({
-      success: true,
-      message: 'Document permanently deleted'
-    });
+    await DocumentService.hardDeleteDocument(req.params.id);
+    res.status(200).json({ success: true, message: 'Document permanently deleted' });
   } catch (error) {
     console.error('❌ Hard Delete Document Error:', error.message);
     res.status(500).json({
@@ -304,13 +261,9 @@ const hardDeleteDocument = async (req, res) => {
 // Get Document Statistics
 const getDocumentStatistics = async (req, res) => {
   try {
-    const { organization } = req.query;
-    const statistics = await DocumentService.getDocumentStatistics(organization);
-
-    res.status(200).json({
-      success: true,
-      data: { statistics }
-    });
+    const orgId = getTenantOrg(req) || req.query.organization;
+    const statistics = await DocumentService.getDocumentStatistics(orgId);
+    res.status(200).json({ success: true, data: { statistics } });
   } catch (error) {
     console.error('❌ Get Document Statistics Error:', error.message);
     res.status(500).json({
@@ -321,15 +274,17 @@ const getDocumentStatistics = async (req, res) => {
   }
 };
 
-// Cleanup Expired Documents (Admin only)
+// Cleanup Expired Documents
 const cleanupExpiredDocuments = async (req, res) => {
   try {
-    const result = await DocumentService.cleanupExpiredDocuments();
-
+    const orgId = getTenantOrg(req) || req.query.organization;
+    const where = { expiryDate: { lt: new Date() } };
+    if (orgId) where.organizationId = orgId;
+    const result = await prisma.document.deleteMany({ where });
     res.status(200).json({
       success: true,
-      message: 'Expired documents cleaned up',
-      data: result
+      message: `Cleaned up ${result.count} expired documents`,
+      data: { deletedCount: result.count }
     });
   } catch (error) {
     console.error('❌ Cleanup Expired Documents Error:', error.message);

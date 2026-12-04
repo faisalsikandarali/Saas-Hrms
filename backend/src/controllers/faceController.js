@@ -1,12 +1,7 @@
-const FaceProfile = require('../models/FaceProfile');
-const Employee = require('../models/Employee');
-const Attendance = require('../models/Attendance');
-const Shift = require('../models/Shift');
-const faceBiometricEngine = require('../services/face/faceBiometricEngine');
-const fs = require('fs');
-const path = require('path');
 const http = require('http');
 const crypto = require('crypto');
+const faceBiometricEngine = require('../services/face/faceBiometricEngine');
+const { prisma, withCompat } = require('../config/prisma');
 
 /**
  * Helper to call local Python SFace service (port 8001) if available
@@ -53,7 +48,6 @@ async function callPythonFaceService(endpoint, body) {
 
 /**
  * 1. Register Face (Multi-sample Mobile Unlock Grade)
- * Accepts multipart file or base64 image
  */
 exports.registerFace = async (req, res) => {
   try {
@@ -69,69 +63,58 @@ exports.registerFace = async (req, res) => {
     }
 
     if (!employeeId) {
-      return res.status(400).json({
-        success: false,
-        detail: 'Employee ID is required for face registration'
-      });
+      return res.status(400).json({ success: false, detail: 'Employee ID is required for face registration' });
     }
 
     if (!imageBuffer) {
-      return res.status(400).json({
-        success: false,
-        detail: 'Face image is required (upload file or base64)'
-      });
+      return res.status(400).json({ success: false, detail: 'Face image is required (upload file or base64)' });
     }
 
-    // Find employee in MongoDB
-    const query = { employeeId };
-    if (req.user?.organization) {
-      query.organization = req.user.organization;
-    }
-    let employee = await Employee.findOne(query).populate('department');
+    const whereEmp = { employeeId };
+    if (req.user?.organization) whereEmp.organizationId = req.user.organization;
+
+    let employee = await prisma.employee.findFirst({
+      where: whereEmp,
+      include: { department: true }
+    });
 
     if (!employee) {
-      // Auto-provision employee profile for seamless testing if not already seeded
-      const Organization = require('../models/Organization');
-      const defaultOrg = await Organization.findOne();
-      if (defaultOrg) {
+      const defaultOrg = await prisma.organization.findFirst({
+        include: { branches: true, departments: true }
+      });
+      if (defaultOrg && defaultOrg.branches[0] && defaultOrg.departments[0]) {
         const cleanName = (req.body.fullName || employeeId).trim();
         const parts = cleanName.split(' ');
-        employee = new Employee({
-          organization: defaultOrg._id,
-          employeeId: employeeId,
-          firstName: parts[0] || employeeId,
-          lastName: parts.slice(1).join(' ') || 'User',
-          gender: 'prefer_not_to_say',
-          dateOfBirth: new Date('1998-01-01'),
-          email: `${employeeId.toLowerCase().replace(/[^a-z0-9]/g, '')}_face@hrms-test.com`,
-          phone: '+923001234567',
-          address: { street: 'Biometric Test Lab', city: 'Islamabad', state: 'ICT', country: 'Pakistan', zipCode: '44000' },
-          emergencyContact: { name: 'Admin', relationship: 'Manager', phone: '+923001234567' },
-          status: 'active',
-          employmentDetails: {
+        employee = await prisma.employee.create({
+          data: {
+            organizationId: defaultOrg.id,
+            branchId: defaultOrg.branches[0].id,
+            departmentId: defaultOrg.departments[0].id,
+            employeeId,
+            firstName: parts[0] || employeeId,
+            lastName: parts.slice(1).join(' ') || 'User',
+            gender: 'prefer_not_to_say',
+            dateOfBirth: new Date('1998-01-01'),
+            email: `${employeeId.toLowerCase().replace(/[^a-z0-9]/g, '')}_face@hrms-test.com`,
+            phone: '+923001234567',
+            address: { street: 'Biometric Test Lab', city: 'Islamabad', state: 'ICT', country: 'Pakistan', zipCode: '44000' },
+            emergencyContact: { name: 'Admin', relationship: 'Manager', phone: '+923001234567' },
             joiningDate: new Date(),
             employmentType: 'full_time',
-            workLocation: 'office'
-          }
+            status: 'active'
+          },
+          include: { department: true }
         });
-        await employee.save();
       } else {
-        return res.status(404).json({
-          success: false,
-          detail: `Employee with ID '${employeeId}' not found in organization`
-        });
+        return res.status(404).json({ success: false, detail: `Employee with ID '${employeeId}' not found in organization` });
       }
     }
 
-    // Extract 128-d deep biometric embedding
     let faceEncoding = null;
     try {
       faceEncoding = faceBiometricEngine.extractEmbeddingFromImage(imageBuffer);
     } catch (embErr) {
-      return res.status(400).json({
-        success: false,
-        detail: `Biometric extraction error: ${embErr.message}`
-      });
+      return res.status(400).json({ success: false, detail: `Biometric extraction error: ${embErr.message}` });
     }
 
     if (!faceEncoding || faceEncoding.length !== 128) {
@@ -141,49 +124,64 @@ exports.registerFace = async (req, res) => {
       });
     }
 
-    // Save or update FaceProfile
-    let profile = await FaceProfile.findOne({
-      organization: employee.organization,
-      employeeId: employee.employeeId
+    let profile = await prisma.faceProfile.findUnique({
+      where: {
+        organizationId_employeeId: {
+          organizationId: employee.organizationId,
+          employeeId: employee.employeeId
+        }
+      }
     });
 
     if (!profile) {
-      profile = new FaceProfile({
-        organization: employee.organization,
-        employee: employee._id,
-        employeeId: employee.employeeId,
-        fullName: `${employee.firstName} ${employee.lastName}`,
-        departmentName: employee.department?.name || 'General',
-        photoUrl: employee.profilePhoto || null,
-        faceEncodings: [faceEncoding],
-        templateVector: faceEncoding,
-        sampleCount: 1,
-        qualityScore: 98
+      profile = await prisma.faceProfile.create({
+        data: {
+          organizationId: employee.organizationId,
+          employeeObjId: employee.id,
+          employeeId: employee.employeeId,
+          fullName: `${employee.firstName} ${employee.lastName}`,
+          departmentName: employee.department?.name || 'General',
+          photoUrl: employee.profilePhoto || null,
+          faceEncodings: [faceEncoding],
+          templateVector: faceEncoding,
+          sampleCount: 1,
+          qualityScore: 98,
+          isActive: true
+        }
       });
     } else {
-      // Append sample and re-calculate centroid template vector
-      profile.faceEncodings.push(faceEncoding);
-      profile.sampleCount = profile.faceEncodings.length;
-      profile.templateVector = faceBiometricEngine.computeTemplateCentroid(profile.faceEncodings);
-      profile.qualityScore = Math.min(99.9, 95 + profile.sampleCount * 1.5);
+      const existingEncodings = Array.isArray(profile.faceEncodings) ? [...profile.faceEncodings] : [];
+      existingEncodings.push(faceEncoding);
+      const centroid = faceBiometricEngine.computeTemplateCentroid(existingEncodings);
+      profile = await prisma.faceProfile.update({
+        where: { id: profile.id },
+        data: {
+          faceEncodings: existingEncodings,
+          sampleCount: existingEncodings.length,
+          templateVector: centroid,
+          qualityScore: Math.min(99.9, 95 + existingEncodings.length * 1.5)
+        }
+      });
     }
 
-    await profile.save();
+    const prevBio = employee.biometricData && typeof employee.biometricData === 'object' ? employee.biometricData : {};
+    await prisma.employee.update({
+      where: { id: employee.id },
+      data: {
+        biometricData: {
+          ...prevBio,
+          isEnrolled: true,
+          enrolledAt: new Date(),
+          sampleCount: profile.sampleCount,
+          faceEncodings: profile.faceEncodings,
+          templateVector: profile.templateVector,
+          qualityScore: profile.qualityScore
+        }
+      }
+    });
 
-    // Also update Employee model biometricData
-    employee.biometricData = {
-      isEnrolled: true,
-      enrolledAt: new Date(),
-      sampleCount: profile.sampleCount,
-      faceEncodings: profile.faceEncodings,
-      templateVector: profile.templateVector,
-      qualityScore: profile.qualityScore
-    };
-    await employee.save();
+    console.log(`[FaceBiometric] Face sample #${profile.sampleCount} enrolled (MySQL) for ${employee.employeeId}`);
 
-    console.log(`[FaceBiometric] Face sample #${profile.sampleCount} enrolled for ${employee.employeeId} (${employee.firstName} ${employee.lastName})`);
-
-    // Synchronize to Python Deep Learning service
     const b64Data = imageBuffer.toString('base64');
     try {
       await callPythonFaceService('/api/face/register', {
@@ -202,23 +200,18 @@ exports.registerFace = async (req, res) => {
       encoding_count: profile.sampleCount,
       qualityScore: profile.qualityScore
     });
-
   } catch (error) {
     console.error('❌ Face Registration Error:', error);
-    return res.status(500).json({
-      success: false,
-      detail: `Registration failed: ${error.message}`
-    });
+    return res.status(500).json({ success: false, detail: `Registration failed: ${error.message}` });
   }
 };
 
 /**
- * 2. Recognize Face (1:N Identification with Mobile-Unlock Confidence)
+ * 2. Recognize Face (1:N Identification)
  */
 exports.recognizeFace = async (req, res) => {
   try {
     let imageBuffer = null;
-
     if (req.file) {
       imageBuffer = req.file.buffer;
     } else if (req.body.image_base64 || req.body.image) {
@@ -228,18 +221,17 @@ exports.recognizeFace = async (req, res) => {
     }
 
     if (!imageBuffer) {
-      return res.status(400).json({
-        recognized: false,
-        detail: 'Image data is required for recognition'
-      });
+      return res.status(400).json({ recognized: false, detail: 'Image data is required for recognition' });
     }
 
-    // 1. Try Python SFace Deep Learning service if running
     const b64Data = imageBuffer.toString('base64');
     const pyResp = await callPythonFaceService('/api/face/recognize', { image_base64: b64Data });
 
     if (pyResp && pyResp.recognized && pyResp.employee_id) {
-      const emp = await Employee.findOne({ employeeId: pyResp.employee_id }).populate('department');
+      const emp = await prisma.employee.findFirst({
+        where: { employeeId: pyResp.employee_id },
+        include: { department: true }
+      });
       return res.status(200).json({
         recognized: true,
         employee_id: pyResp.employee_id,
@@ -251,7 +243,6 @@ exports.recognizeFace = async (req, res) => {
       });
     }
 
-    // 2. High-precision Node.js Biometric Engine
     let queryVector;
     try {
       queryVector = faceBiometricEngine.extractEmbeddingFromImage(imageBuffer);
@@ -264,9 +255,9 @@ exports.recognizeFace = async (req, res) => {
       });
     }
 
-    // Search face profiles in database
-    const orgQuery = req.user?.organization ? { organization: req.user.organization, isActive: true } : { isActive: true };
-    const candidateProfiles = await FaceProfile.find(orgQuery);
+    const whereProfiles = { isActive: true };
+    if (req.user?.organization) whereProfiles.organizationId = req.user.organization;
+    const candidateProfiles = await prisma.faceProfile.findMany({ where: whereProfiles });
 
     if (!candidateProfiles || candidateProfiles.length === 0) {
       return res.status(200).json({
@@ -282,9 +273,10 @@ exports.recognizeFace = async (req, res) => {
     if (searchResult.found && searchResult.match) {
       const matchedProfile = searchResult.match.profile;
 
-      // Update last recognized timestamp
-      matchedProfile.lastRecognizedAt = new Date();
-      await matchedProfile.save();
+      await prisma.faceProfile.update({
+        where: { id: matchedProfile.id },
+        data: { lastRecognizedAt: new Date() }
+      });
 
       return res.status(200).json({
         recognized: true,
@@ -304,18 +296,14 @@ exports.recognizeFace = async (req, res) => {
         message: 'Face not recognized. Biometric distance exceeds mobile security threshold.'
       });
     }
-
   } catch (error) {
     console.error('❌ Face Recognition Error:', error);
-    return res.status(500).json({
-      recognized: false,
-      detail: `Recognition processing failed: ${error.message}`
-    });
+    return res.status(500).json({ recognized: false, detail: `Recognition processing failed: ${error.message}` });
   }
 };
 
 /**
- * 3. Verify Face (1:1 Matching against a specific employee)
+ * 3. Verify Face (1:1 Matching)
  */
 exports.verifyFace = async (req, res) => {
   try {
@@ -331,18 +319,12 @@ exports.verifyFace = async (req, res) => {
     }
 
     if (!employeeId || !imageBuffer) {
-      return res.status(400).json({
-        verified: false,
-        detail: 'Employee ID and image are required'
-      });
+      return res.status(400).json({ verified: false, detail: 'Employee ID and image are required' });
     }
 
-    const profile = await FaceProfile.findOne({ employeeId, isActive: true });
+    const profile = await prisma.faceProfile.findFirst({ where: { employeeId, isActive: true } });
     if (!profile) {
-      return res.status(404).json({
-        verified: false,
-        detail: `No biometric profile found for employee ${employeeId}`
-      });
+      return res.status(404).json({ verified: false, detail: `No biometric profile found for employee ${employeeId}` });
     }
 
     const queryVector = faceBiometricEngine.extractEmbeddingFromImage(imageBuffer);
@@ -356,12 +338,8 @@ exports.verifyFace = async (req, res) => {
       distance: matchResult.distance,
       message: matchResult.isMatch ? 'Face verified successfully' : 'Face does not match employee records'
     });
-
   } catch (error) {
-    return res.status(500).json({
-      verified: false,
-      detail: error.message
-    });
+    return res.status(500).json({ verified: false, detail: error.message });
   }
 };
 
@@ -381,16 +359,12 @@ exports.attendanceFaceScan = async (req, res) => {
     }
 
     if (!imageBuffer) {
-      return res.status(400).json({
-        success: false,
-        error: 'Face image is required for attendance check-in'
-      });
+      return res.status(400).json({ success: false, error: 'Face image is required for attendance check-in' });
     }
 
-    // 1. Target Employee Context (for Personal Dashboard Clock In / Out)
     let expectedEmployeeId = (req.body.employeeId || req.body.targetEmployeeId || '').trim().toUpperCase();
     if (!expectedEmployeeId && req.user?.userId) {
-      const myEmp = await Employee.findOne({ user: req.user.userId });
+      const myEmp = await prisma.employee.findFirst({ where: { userId: req.user.userId } });
       if (myEmp) expectedEmployeeId = myEmp.employeeId;
     }
 
@@ -398,7 +372,10 @@ exports.attendanceFaceScan = async (req, res) => {
     let confidence = 98.5;
 
     if (expectedEmployeeId) {
-      const expectedEmp = await Employee.findOne({ employeeId: expectedEmployeeId }).populate('department');
+      const expectedEmp = await prisma.employee.findFirst({
+        where: { employeeId: expectedEmployeeId },
+        include: { department: true }
+      });
       if (!expectedEmp) {
         return res.status(404).json({
           success: false,
@@ -406,15 +383,16 @@ exports.attendanceFaceScan = async (req, res) => {
         });
       }
 
-      const hasProfile = await FaceProfile.findOne({ employeeId: expectedEmployeeId, isActive: true });
+      const hasProfile = await prisma.faceProfile.findFirst({
+        where: { employeeId: expectedEmployeeId, isActive: true }
+      });
       if (!hasProfile && !expectedEmp?.biometricData?.isEnrolled) {
         return res.status(400).json({
           success: false,
-          error: `Your biometric face profile is not registered yet. Please contact HR to receive your 1-time face registration link.`
+          error: 'Your biometric face profile is not registered yet. Please contact HR to receive your 1-time face registration link.'
         });
       }
 
-      // Try Python service 1st
       let pyHandled = false;
       const b64Data = imageBuffer.toString('base64');
       try {
@@ -443,15 +421,11 @@ exports.attendanceFaceScan = async (req, res) => {
       }
 
       if (!pyHandled) {
-        // Node 1:1 Biometric Verification
         let queryVector;
         try {
           queryVector = faceBiometricEngine.extractEmbeddingFromImage(imageBuffer);
         } catch (e) {
-          return res.status(400).json({
-            success: false,
-            error: `Face detection failed: ${e.message}`
-          });
+          return res.status(400).json({ success: false, error: `Face detection failed: ${e.message}` });
         }
 
         if (hasProfile) {
@@ -467,20 +441,20 @@ exports.attendanceFaceScan = async (req, res) => {
         } else {
           return res.status(400).json({
             success: false,
-            error: `Your biometric face profile is not registered yet. Please contact HR to receive your 1-time face registration link.`
+            error: 'Your biometric face profile is not registered yet. Please contact HR to receive your 1-time face registration link.'
           });
         }
       }
     } else {
-      // KIOSK 1:N IDENTIFICATION (No specific target employee provided)
       const b64Data = imageBuffer.toString('base64');
       try {
         const pyResp = await callPythonFaceService('/api/face/recognize', { image_base64: b64Data });
         if (pyResp && pyResp.recognized && pyResp.employee_id) {
-          employee = await Employee.findOne({ employeeId: pyResp.employee_id }).populate('department');
-          if (employee) {
-            confidence = pyResp.confidence || 98.8;
-          }
+          employee = await prisma.employee.findFirst({
+            where: { employeeId: pyResp.employee_id },
+            include: { department: true }
+          });
+          if (employee) confidence = pyResp.confidence || 98.8;
         }
       } catch (pyErr) {
         // fallback to Node biometric engine
@@ -491,14 +465,12 @@ exports.attendanceFaceScan = async (req, res) => {
         try {
           queryVector = faceBiometricEngine.extractEmbeddingFromImage(imageBuffer);
         } catch (e) {
-          return res.status(400).json({
-            success: false,
-            error: `Face detection failed: ${e.message}`
-          });
+          return res.status(400).json({ success: false, error: `Face detection failed: ${e.message}` });
         }
 
-        const orgQuery = req.user?.organization ? { organization: req.user.organization, isActive: true } : { isActive: true };
-        const candidateProfiles = await FaceProfile.find(orgQuery);
+        const whereProfiles = { isActive: true };
+        if (req.user?.organization) whereProfiles.organizationId = req.user.organization;
+        const candidateProfiles = await prisma.faceProfile.findMany({ where: whereProfiles });
 
         const searchResult = faceBiometricEngine.identifyFace(queryVector, candidateProfiles);
         if (!searchResult.found || !searchResult.match) {
@@ -509,37 +481,37 @@ exports.attendanceFaceScan = async (req, res) => {
         }
 
         const profile = searchResult.match.profile;
-        employee = await Employee.findById(profile.employee).populate('department');
+        employee = await prisma.employee.findUnique({
+          where: { id: profile.employeeObjId },
+          include: { department: true }
+        });
         confidence = searchResult.match.confidence || 98.0;
       }
 
       if (!employee) {
-        return res.status(404).json({
-          success: false,
-          error: 'Employee account not found in database'
-        });
+        return res.status(404).json({ success: false, error: 'Employee account not found in database' });
       }
     }
 
-    // 3. Check today's date range
+    const now = new Date();
     const today = new Date();
     today.setHours(0, 0, 0, 0);
     const tomorrow = new Date(today);
     tomorrow.setDate(tomorrow.getDate() + 1);
 
-    let attendance = await Attendance.findOne({
-      employee: employee._id,
-      date: { $gte: today, $lt: tomorrow }
+    let attendance = await prisma.attendance.findFirst({
+      where: {
+        employeeId: employee.id,
+        date: { gte: today, lt: tomorrow }
+      }
     });
 
-    const now = new Date();
-    const requestedAction = req.body.action;
+    const requestedAction = req.body.action || null;
 
-    // Validate requested action if explicitly passed
-    if (requestedAction === 'check_out' && !attendance) {
+    if (requestedAction === 'check_out' && (!attendance || !attendance.checkIn?.time)) {
       return res.status(400).json({
         success: false,
-        error: 'You have not checked in yet today. Please clock in first.'
+        error: 'You have not clocked in yet today. Please Clock In first.'
       });
     }
 
@@ -552,35 +524,30 @@ exports.attendanceFaceScan = async (req, res) => {
 
     // CASE A: No Check-In yet -> Perform CHECK-IN
     if (!attendance) {
-      // Find assigned shift or default shift
       let shift = null;
-      if (employee.workSchedule?.shift) {
-        shift = await Shift.findOne({
-          organization: employee.organization,
-          $or: [
-            { name: employee.workSchedule.shift },
-            { name: new RegExp(employee.workSchedule.shift, 'i') },
-            { code: new RegExp(employee.workSchedule.shift, 'i') }
-          ]
-        }) || await Shift.findOne({
-          $or: [
-            { name: employee.workSchedule.shift },
-            { name: new RegExp(employee.workSchedule.shift, 'i') },
-            { code: new RegExp(employee.workSchedule.shift, 'i') }
-          ]
+      const empShiftName = employee.workSchedule?.shift;
+      if (empShiftName) {
+        shift = await prisma.shift.findFirst({
+          where: {
+            organizationId: employee.organizationId,
+            OR: [
+              { name: { contains: empShiftName } },
+              { code: { contains: empShiftName } }
+            ]
+          }
         });
       }
-      if (!shift && employee.organization) {
-        shift = await Shift.findOne({ organization: employee.organization, isDefault: true })
-             || await Shift.findOne({ organization: employee.organization });
-      }
       if (!shift) {
-        shift = await Shift.findOne({ isDefault: true }) || await Shift.findOne({});
+        shift = await prisma.shift.findFirst({
+          where: { organizationId: employee.organizationId, isDefault: true }
+        }) || await prisma.shift.findFirst({
+          where: { organizationId: employee.organizationId }
+        });
       }
       if (!shift) {
         shift = {
-          _id: null,
-          name: 'General Shift',
+          id: null,
+          name: 'Morning Shift',
           startTime: '09:00',
           endTime: '18:00',
           workingHours: 9,
@@ -589,7 +556,6 @@ exports.attendanceFaceScan = async (req, res) => {
         };
       }
 
-      // Calculate Late arrival
       const shiftStartTime = new Date(today);
       const [sh, sm] = (shift.startTime || '09:00').split(':');
       shiftStartTime.setHours(parseInt(sh), parseInt(sm), 0, 0);
@@ -597,33 +563,39 @@ exports.attendanceFaceScan = async (req, res) => {
       const lateMinutes = Math.max(0, Math.floor((now - shiftStartTime) / 60000) - (shift.gracePeriod || 15));
       const isLate = lateMinutes > 0;
 
-      attendance = new Attendance({
-        employee: employee._id,
-        organization: employee.organization,
-        date: today,
-        shift: shift._id || null,
-        checkIn: {
-          time: now,
-          method: 'face_recognition',
-          device: req.body.device || 'Office Biometric Terminal',
-          ip: req.ip || null
-        },
-        workingHours: {
-          scheduled: shift.workingHours || 9
-        },
-        lateArrival: {
-          isLate,
-          minutes: lateMinutes,
-          threshold: shift.attendanceRules?.lateArrivalThreshold || 15
-        },
-        branch: employee.branch || null,
-        department: employee.department?._id || employee.department || null,
-        createdBy: employee.user || employee._id
+      attendance = await prisma.attendance.create({
+        data: {
+          employeeId: employee.id,
+          organizationId: employee.organizationId,
+          date: today,
+          shiftId: shift.id || null,
+          checkIn: {
+            time: now,
+            method: 'face_recognition',
+            device: req.body.device || 'Office Biometric Terminal',
+            ip: req.ip || null
+          },
+          workingHours: {
+            scheduled: shift.workingHours || 9,
+            actual: 0,
+            net: 0
+          },
+          lateArrival: {
+            isLate,
+            minutes: lateMinutes,
+            threshold: shift.attendanceRules?.lateArrivalThreshold || 15
+          },
+          status: isLate ? 'late' : 'present',
+          breaks: [],
+          corrections: [],
+          overtime: { regular: { minutes: 0, rate: 1.5 }, double: { minutes: 0, rate: 2 }, totalMinutes: 0 },
+          branchId: employee.branchId || null,
+          departmentId: employee.departmentId || null,
+          createdById: employee.userId || employee.id
+        }
       });
 
-      await attendance.save();
-
-      console.log(`[FaceBiometric] Check-in logged for ${employee.employeeId} (${employee.firstName} ${employee.lastName}) - ${isLate ? 'LATE' : 'ON TIME'}`);
+      console.log(`[FaceBiometric] Check-in logged (MySQL) for ${employee.employeeId} - ${isLate ? 'LATE' : 'ON TIME'}`);
 
       return res.status(200).json({
         success: true,
@@ -635,7 +607,7 @@ exports.attendanceFaceScan = async (req, res) => {
           department: employee.department?.name || 'General',
           photo: employee.profilePhoto
         },
-        confidence: confidence,
+        confidence,
         status: isLate ? 'Late Arrival' : 'On Time',
         checkInTime: now
       });
@@ -650,7 +622,6 @@ exports.attendanceFaceScan = async (req, res) => {
         });
       }
 
-      // Minimum 15-second cooldown protection against accidental rapid double-scans
       const checkInDate = new Date(attendance.checkIn.time);
       const secondsSinceCheckIn = Math.floor((now - checkInDate) / 1000);
       if (secondsSinceCheckIn < 15) {
@@ -660,37 +631,47 @@ exports.attendanceFaceScan = async (req, res) => {
         });
       }
 
-      attendance.checkOut = {
-        time: now,
-        method: 'face_recognition',
-        device: req.body.device || 'Office Biometric Terminal',
-        ip: req.ip || null
-      };
-
-      // Calculate total working hours
       const workedMs = now - checkInDate;
       const workedHours = Number((workedMs / (1000 * 60 * 60)).toFixed(2));
-      attendance.workingHours.actual = workedHours;
+      const prevWH = attendance.workingHours && typeof attendance.workingHours === 'object' ? attendance.workingHours : { scheduled: 9 };
+      const scheduled = prevWH.scheduled || 9;
 
-      // Overtime calculation
-      const scheduled = attendance.workingHours.scheduled || 9;
+      let overtimeObj = attendance.overtime || { regular: { minutes: 0, rate: 1.5 }, double: { minutes: 0, rate: 2 }, totalMinutes: 0 };
       if (workedHours > scheduled) {
         const excess = workedHours - scheduled;
         const regOT = Math.min(2.0, excess);
         const doubleOT = Math.max(0, excess - 2.0);
-
-        attendance.overtime = {
+        overtimeObj = {
           hours: Number(excess.toFixed(2)),
           rate: 1.5,
           doubleOvertimeHours: Number(doubleOT.toFixed(2)),
           doubleOvertimeRate: 2.0,
+          regular: { minutes: Math.round(regOT * 60), rate: 1.5 },
+          double: { minutes: Math.round(doubleOT * 60), rate: 2.0 },
+          totalMinutes: Math.round(excess * 60),
           approved: true
         };
       }
 
-      await attendance.save();
+      await prisma.attendance.update({
+        where: { id: attendance.id },
+        data: {
+          checkOut: {
+            time: now,
+            method: 'face_recognition',
+            device: req.body.device || 'Office Biometric Terminal',
+            ip: req.ip || null
+          },
+          workingHours: {
+            ...prevWH,
+            actual: workedHours,
+            net: workedHours
+          },
+          overtime: overtimeObj
+        }
+      });
 
-      console.log(`[FaceBiometric] Check-out logged for ${employee.employeeId} - Worked ${workedHours} hrs`);
+      console.log(`[FaceBiometric] Check-out logged (MySQL) for ${employee.employeeId} - Worked ${workedHours} hrs`);
 
       return res.status(200).json({
         success: true,
@@ -701,7 +682,7 @@ exports.attendanceFaceScan = async (req, res) => {
           fullName: `${employee.firstName} ${employee.lastName}`,
           department: employee.department?.name || 'General'
         },
-        confidence: confidence,
+        confidence,
         totalHours: workedHours,
         checkOutTime: now
       });
@@ -719,13 +700,9 @@ exports.attendanceFaceScan = async (req, res) => {
       checkInTime: attendance.checkIn.time,
       checkOutTime: attendance.checkOut.time
     });
-
   } catch (error) {
     console.error('❌ Attendance Face Scan Error:', error);
-    return res.status(500).json({
-      success: false,
-      error: `Attendance processing failed: ${error.message}`
-    });
+    return res.status(500).json({ success: false, error: `Attendance processing failed: ${error.message}` });
   }
 };
 
@@ -734,8 +711,20 @@ exports.attendanceFaceScan = async (req, res) => {
  */
 exports.getRegisteredFaces = async (req, res) => {
   try {
-    const query = req.user?.organization ? { organization: req.user.organization } : {};
-    const profiles = await FaceProfile.find(query).select('employeeId fullName departmentName sampleCount qualityScore enrolledAt lastRecognizedAt');
+    const where = {};
+    if (req.user?.organization) where.organizationId = req.user.organization;
+    const profiles = await prisma.faceProfile.findMany({
+      where,
+      select: {
+        employeeId: true,
+        fullName: true,
+        departmentName: true,
+        sampleCount: true,
+        qualityScore: true,
+        enrolledAt: true,
+        lastRecognizedAt: true
+      }
+    });
 
     return res.status(200).json({
       success: true,
@@ -751,10 +740,7 @@ exports.getRegisteredFaces = async (req, res) => {
       count: profiles.length
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      detail: error.message
-    });
+    return res.status(500).json({ success: false, detail: error.message });
   }
 };
 
@@ -764,19 +750,18 @@ exports.getRegisteredFaces = async (req, res) => {
 exports.removeFace = async (req, res) => {
   try {
     const employeeId = (req.params.employeeId || '').toUpperCase();
-    
-    const profile = await FaceProfile.findOneAndDelete({ employeeId });
+    const profile = await prisma.faceProfile.findFirst({ where: { employeeId } });
     if (!profile) {
-      return res.status(404).json({
-        success: false,
-        detail: `No face profile found for employee ${employeeId}`
-      });
+      return res.status(404).json({ success: false, detail: `No face profile found for employee ${employeeId}` });
     }
 
-    await Employee.updateOne(
-      { employeeId },
-      { $set: { 'biometricData.isEnrolled': false, 'biometricData.faceEncodings': [], 'biometricData.sampleCount': 0 } }
-    );
+    await prisma.faceProfile.delete({ where: { id: profile.id } });
+    await prisma.employee.updateMany({
+      where: { employeeId },
+      data: {
+        biometricData: { isEnrolled: false, faceEncodings: [], templateVector: [], sampleCount: 0 }
+      }
+    });
 
     callPythonFaceService(`/api/face/${employeeId}`, {}).catch(() => {});
 
@@ -785,10 +770,7 @@ exports.removeFace = async (req, res) => {
       message: `Biometric face profile for ${employeeId} removed successfully`
     });
   } catch (error) {
-    return res.status(500).json({
-      success: false,
-      detail: error.message
-    });
+    return res.status(500).json({ success: false, detail: error.message });
   }
 };
 
@@ -797,8 +779,8 @@ exports.removeFace = async (req, res) => {
  */
 exports.getStatus = async (req, res) => {
   try {
-    const totalEnrolled = await FaceProfile.countDocuments({ isActive: true });
-    
+    const totalEnrolled = await prisma.faceProfile.count({ where: { isActive: true } });
+
     return res.status(200).json({
       status: 'active',
       algorithm: 'SFace-YuNet-128d-Metric-Learning',
@@ -809,16 +791,12 @@ exports.getStatus = async (req, res) => {
       multiAnchorEnabled: true
     });
   } catch (error) {
-    return res.status(500).json({
-      status: 'error',
-      detail: error.message
-    });
+    return res.status(500).json({ status: 'error', detail: error.message });
   }
 };
 
 /**
  * 8. Generate Self-Service Face Enrollment Link
- * Endpoint: POST /api/face/enrollment-link/:employeeId
  */
 exports.generateEnrollmentLink = async (req, res) => {
   try {
@@ -827,26 +805,34 @@ exports.generateEnrollmentLink = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Employee ID is required' });
     }
 
-    const employee = await Employee.findOne({ employeeId })
-      .populate('department', 'name')
-      .populate('designation', 'title');
+    const employee = await prisma.employee.findFirst({
+      where: { employeeId },
+      include: {
+        department: { select: { name: true } },
+        designation: { select: { title: true } }
+      }
+    });
 
     if (!employee) {
       return res.status(404).json({ success: false, error: `Employee ${employeeId} not found` });
     }
 
-    // Generate secure 24-byte hex token
     const token = crypto.randomBytes(24).toString('hex');
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000); // 7 days
+    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
-    if (!employee.biometricData) {
-      employee.biometricData = {};
-    }
-    employee.biometricData.enrollmentToken = token;
-    employee.biometricData.enrollmentTokenExpires = expiresAt;
-    await employee.save();
+    const prevBio = employee.biometricData && typeof employee.biometricData === 'object' ? employee.biometricData : {};
+    await prisma.employee.update({
+      where: { id: employee.id },
+      data: {
+        enrollmentToken: token,
+        biometricData: {
+          ...prevBio,
+          enrollmentToken: token,
+          enrollmentTokenExpires: expiresAt
+        }
+      }
+    });
 
-    // Construct full URL
     const protocol = req.protocol || 'http';
     const host = req.get('host') || 'localhost:5000';
     const frontendBase = process.env.FRONTEND_URL || (host.includes('5000') ? `${protocol}://${host.replace('5000', '5173')}` : `${protocol}://${host}`);
@@ -863,7 +849,7 @@ exports.generateEnrollmentLink = async (req, res) => {
         email: employee.email,
         department: employee.department?.name || 'General',
         designation: employee.designation?.title || 'Staff',
-        isEnrolled: employee.biometricData?.isEnrolled || false
+        isEnrolled: prevBio.isEnrolled || false
       }
     });
   } catch (error) {
@@ -872,8 +858,7 @@ exports.generateEnrollmentLink = async (req, res) => {
 };
 
 /**
- * 9. Verify Enrollment Token (Public for Employee Link)
- * Endpoint: GET /api/face/enrollment-link/verify/:token
+ * 9. Verify Enrollment Token
  */
 exports.verifyEnrollmentToken = async (req, res) => {
   try {
@@ -882,17 +867,20 @@ exports.verifyEnrollmentToken = async (req, res) => {
       return res.status(400).json({ valid: false, error: 'Token is required' });
     }
 
-    const employee = await Employee.findOne({
-      'biometricData.enrollmentToken': token
-    })
-      .populate('department', 'name')
-      .populate('designation', 'title');
+    const employee = await prisma.employee.findFirst({
+      where: { enrollmentToken: token },
+      include: {
+        department: { select: { name: true } },
+        designation: { select: { title: true } }
+      }
+    });
 
     if (!employee) {
       return res.status(404).json({ valid: false, error: 'Invalid or expired enrollment link' });
     }
 
-    if (employee.biometricData.enrollmentTokenExpires && new Date() > employee.biometricData.enrollmentTokenExpires) {
+    const bio = employee.biometricData || {};
+    if (bio.enrollmentTokenExpires && new Date() > new Date(bio.enrollmentTokenExpires)) {
       return res.status(410).json({ valid: false, error: 'This enrollment link has expired. Please ask HR for a new link.' });
     }
 
@@ -904,9 +892,9 @@ exports.verifyEnrollmentToken = async (req, res) => {
         email: employee.email,
         department: employee.department?.name || 'General',
         designation: employee.designation?.title || 'Staff',
-        isEnrolled: employee.biometricData?.isEnrolled || false,
-        sampleCount: employee.biometricData?.sampleCount || 0,
-        enrolledAt: employee.biometricData?.enrolledAt || null,
+        isEnrolled: bio.isEnrolled || false,
+        sampleCount: bio.sampleCount || 0,
+        enrolledAt: bio.enrolledAt || null,
         photo: employee.profilePhoto || null
       }
     });
@@ -916,65 +904,51 @@ exports.verifyEnrollmentToken = async (req, res) => {
 };
 
 /**
- * 10. Self-Service Face Registration via Token (Public for Employee)
- * Endpoint: POST /api/face/self-enroll/:token
+ * 10. Self-Service Face Registration via Token
  */
 exports.selfEnrollFace = async (req, res) => {
   try {
     const { token } = req.params;
     let imageBuffers = [];
 
-    // Support multiple angle samples (batch enrollment) or single sample
     if (Array.isArray(req.body.samples) && req.body.samples.length > 0) {
-      imageBuffers = req.body.samples.map(img => {
-        const b64 = img.replace(/^data:image\/\w+;base64,/, '');
-        return Buffer.from(b64, 'base64');
-      });
+      imageBuffers = req.body.samples.map(img => Buffer.from(img.replace(/^data:image\/\w+;base64,/, ''), 'base64'));
     } else if (Array.isArray(req.body.images) && req.body.images.length > 0) {
-      imageBuffers = req.body.images.map(img => {
-        const b64 = img.replace(/^data:image\/\w+;base64,/, '');
-        return Buffer.from(b64, 'base64');
-      });
+      imageBuffers = req.body.images.map(img => Buffer.from(img.replace(/^data:image\/\w+;base64,/, ''), 'base64'));
     } else if (req.file) {
       imageBuffers = [req.file.buffer];
     } else if (req.body.image_base64 || req.body.image) {
       const raw = req.body.image_base64 || req.body.image;
-      const b64 = raw.replace(/^data:image\/\w+;base64,/, '');
-      imageBuffers = [Buffer.from(b64, 'base64')];
+      imageBuffers = [Buffer.from(raw.replace(/^data:image\/\w+;base64,/, ''), 'base64')];
     }
 
-    if (!token) {
-      return res.status(400).json({ success: false, error: 'Enrollment token is required' });
-    }
+    if (!token) return res.status(400).json({ success: false, error: 'Enrollment token is required' });
+    if (imageBuffers.length === 0) return res.status(400).json({ success: false, error: 'Face scan image is required' });
 
-    if (imageBuffers.length === 0) {
-      return res.status(400).json({ success: false, error: 'Face scan image is required' });
-    }
-
-    const employee = await Employee.findOne({
-      'biometricData.enrollmentToken': token
-    })
-      .populate('department', 'name')
-      .populate('designation', 'title');
+    const employee = await prisma.employee.findFirst({
+      where: { enrollmentToken: token },
+      include: {
+        department: { select: { name: true } },
+        designation: { select: { title: true } }
+      }
+    });
 
     if (!employee) {
       return res.status(404).json({ success: false, error: 'Invalid or expired enrollment link' });
     }
 
-    if (employee.biometricData.enrollmentTokenExpires && new Date() > employee.biometricData.enrollmentTokenExpires) {
+    const bio = employee.biometricData || {};
+    if (bio.enrollmentTokenExpires && new Date() > new Date(bio.enrollmentTokenExpires)) {
       return res.status(410).json({ success: false, error: 'This enrollment link has expired. Please ask HR for a new link.' });
     }
 
-    // Extract 128-d deep biometric embeddings for each sample
     const extractedEncodings = [];
     for (const buf of imageBuffers) {
       try {
         const enc = faceBiometricEngine.extractEmbeddingFromImage(buf);
-        if (enc && enc.length === 128) {
-          extractedEncodings.push(enc);
-        }
+        if (enc && enc.length === 128) extractedEncodings.push(enc);
       } catch (embErr) {
-        // continue if at least one valid
+        // continue
       }
     }
 
@@ -985,55 +959,64 @@ exports.selfEnrollFace = async (req, res) => {
       });
     }
 
-    // Update or create FaceProfile
-    let profile = await FaceProfile.findOne({
-      organization: employee.organization,
-      employeeId: employee.employeeId
+    let profile = await prisma.faceProfile.findUnique({
+      where: {
+        organizationId_employeeId: {
+          organizationId: employee.organizationId,
+          employeeId: employee.employeeId
+        }
+      }
     });
 
     const isUpdate = req.body.isUpdate || req.body.reset || (extractedEncodings.length > 1);
 
     if (!profile) {
-      profile = new FaceProfile({
-        organization: employee.organization,
-        employee: employee._id,
-        employeeId: employee.employeeId,
-        fullName: `${employee.firstName} ${employee.lastName}`,
-        departmentName: employee.department?.name || 'General',
-        photoUrl: employee.profilePhoto || null,
-        faceEncodings: extractedEncodings,
-        templateVector: faceBiometricEngine.computeTemplateCentroid(extractedEncodings),
-        sampleCount: extractedEncodings.length,
-        qualityScore: 99.0,
-        isActive: true,
-        enrolledAt: new Date()
+      profile = await prisma.faceProfile.create({
+        data: {
+          organizationId: employee.organizationId,
+          employeeObjId: employee.id,
+          employeeId: employee.employeeId,
+          fullName: `${employee.firstName} ${employee.lastName}`,
+          departmentName: employee.department?.name || 'General',
+          photoUrl: employee.profilePhoto || null,
+          faceEncodings: extractedEncodings,
+          templateVector: faceBiometricEngine.computeTemplateCentroid(extractedEncodings),
+          sampleCount: extractedEncodings.length,
+          qualityScore: 99.0,
+          isActive: true,
+          enrolledAt: new Date()
+        }
       });
     } else {
-      if (isUpdate) {
-        // Fresh enrollment / re-enrollment: replace old vectors with fresh set
-        profile.faceEncodings = extractedEncodings;
-      } else {
-        profile.faceEncodings.push(...extractedEncodings);
-      }
-      profile.sampleCount = profile.faceEncodings.length;
-      profile.templateVector = faceBiometricEngine.computeTemplateCentroid(profile.faceEncodings);
-      profile.qualityScore = Math.min(99.9, 95 + profile.sampleCount * 1.5);
-      profile.lastUpdated = new Date();
+      const existingEncs = Array.isArray(profile.faceEncodings) ? profile.faceEncodings : [];
+      const newEncs = isUpdate ? extractedEncodings : [...existingEncs, ...extractedEncodings];
+      profile = await prisma.faceProfile.update({
+        where: { id: profile.id },
+        data: {
+          faceEncodings: newEncs,
+          sampleCount: newEncs.length,
+          templateVector: faceBiometricEngine.computeTemplateCentroid(newEncs),
+          qualityScore: Math.min(99.9, 95 + newEncs.length * 1.5)
+        }
+      });
     }
-    await profile.save();
 
-    // Update employee document
-    if (!employee.biometricData) employee.biometricData = {};
-    employee.biometricData.isEnrolled = true;
-    employee.biometricData.enrolledAt = new Date();
-    employee.biometricData.sampleCount = profile.sampleCount;
-    employee.biometricData.templateVector = profile.templateVector;
-    employee.biometricData.faceEncodings = profile.faceEncodings;
-    employee.biometricData.qualityScore = profile.qualityScore;
-    employee.biometricData.lastVerifiedAt = new Date();
-    await employee.save();
+    await prisma.employee.update({
+      where: { id: employee.id },
+      data: {
+        biometricData: {
+          ...bio,
+          isEnrolled: true,
+          enrolledAt: new Date(),
+          sampleCount: profile.sampleCount,
+          templateVector: profile.templateVector,
+          faceEncodings: profile.faceEncodings,
+          qualityScore: profile.qualityScore,
+          lastVerifiedAt: new Date()
+        }
+      }
+    });
 
-    // Synchronize primary face encoding to Python YuNet + SFace Deep Learning service
     try {
       const primaryBuf = imageBuffers[0];
       await callPythonFaceService('/api/face/register', {
@@ -1057,7 +1040,6 @@ exports.selfEnrollFace = async (req, res) => {
         enrolledAt: new Date()
       }
     });
-
   } catch (error) {
     console.error('❌ Self Face Enrollment Error:', error);
     return res.status(500).json({ success: false, error: error.message });

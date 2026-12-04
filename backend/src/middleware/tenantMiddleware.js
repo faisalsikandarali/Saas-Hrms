@@ -1,23 +1,22 @@
-const Subscription = require('../models/Subscription');
-const Employee = require('../models/Employee');
-const User = require('../models/User');
+const { prisma } = require('../config/prisma');
 
 /**
  * 1. Enforce Multi-Tenant Data Isolation
- * Injects tenantFilter: { organization: user.organization } for non-superadmin users
+ * Injects tenantFilter: { organizationId: user.organization } for non-superadmin users
  */
 const enforceTenantIsolation = async (req, res, next) => {
-  // super_admin has global platform-wide access
   if (req.user && req.user.role === 'super_admin') {
     req.tenantFilter = {};
     return next();
   }
 
-  // Tenant users must have an organization bound to their session
   if (!req.user?.organization && req.user?.userId) {
-    const u = await User.findById(req.user.userId).select('organization');
-    if (u?.organization) {
-      req.user.organization = u.organization;
+    const u = await prisma.user.findUnique({
+      where: { id: req.user.userId },
+      select: { organizationId: true }
+    });
+    if (u?.organizationId) {
+      req.user.organization = u.organizationId;
     }
   }
 
@@ -28,10 +27,8 @@ const enforceTenantIsolation = async (req, res, next) => {
     });
   }
 
-  // Strictly enforce tenant isolation filter
-  req.tenantFilter = { organization: req.user.organization };
+  req.tenantFilter = { organizationId: req.user.organization };
 
-  // If request has body, guarantee organization belongs to current tenant
   if (req.body && typeof req.body === 'object') {
     req.body.organization = req.user.organization;
   }
@@ -41,7 +38,6 @@ const enforceTenantIsolation = async (req, res, next) => {
 
 /**
  * 2. Subscription License & Feature Guard
- * Checks whether tenant's subscription is active and feature is enabled
  */
 const checkSubscriptionStatus = async (req, res, next) => {
   if (req.user && req.user.role === 'super_admin') {
@@ -49,9 +45,12 @@ const checkSubscriptionStatus = async (req, res, next) => {
   }
 
   if (!req.user?.organization && req.user?.userId) {
-    const u = await User.findById(req.user.userId).select('organization');
-    if (u?.organization) {
-      req.user.organization = u.organization;
+    const u = await prisma.user.findUnique({
+      where: { id: req.user.userId },
+      select: { organizationId: true }
+    });
+    if (u?.organizationId) {
+      req.user.organization = u.organizationId;
     }
   }
 
@@ -60,9 +59,10 @@ const checkSubscriptionStatus = async (req, res, next) => {
   }
 
   try {
-    const subscription = await Subscription.findOne({ organization: req.user.organization });
-    
-    // If no subscription record found, allow default grace period
+    const subscription = await prisma.subscription.findUnique({
+      where: { organizationId: req.user.organization }
+    });
+
     if (!subscription) {
       return next();
     }
@@ -81,18 +81,16 @@ const checkSubscriptionStatus = async (req, res, next) => {
       });
     }
 
-    // Attach subscription details for downstream controllers
     req.subscription = subscription;
     next();
   } catch (err) {
     console.error('Subscription Check Error:', err);
-    next(); // Fall through gracefully rather than blocking
+    next();
   }
 };
 
 /**
  * 3. Employee Seat Limit Guard
- * Prevents adding employees beyond subscribed capacity
  */
 const checkSeatLimit = async (req, res, next) => {
   if (req.user && req.user.role === 'super_admin') {
@@ -104,12 +102,16 @@ const checkSeatLimit = async (req, res, next) => {
   }
 
   try {
-    const subscription = await Subscription.findOne({ organization: req.user.organization });
+    const subscription = await prisma.subscription.findUnique({
+      where: { organizationId: req.user.organization }
+    });
     if (!subscription) return next();
 
-    const currentCount = await Employee.countDocuments({ 
-      organization: req.user.organization,
-      status: { $ne: 'terminated' }
+    const currentCount = await prisma.employee.count({
+      where: {
+        organizationId: req.user.organization,
+        status: { not: 'terminated' }
+      }
     });
 
     if (currentCount >= subscription.maxEmployees) {

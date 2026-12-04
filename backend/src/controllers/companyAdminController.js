@@ -1,15 +1,6 @@
-const Organization = require('../models/Organization');
-const Department = require('../models/Department');
-const Branch = require('../models/Branch');
-const Shift = require('../models/Shift');
-const Employee = require('../models/Employee');
-const User = require('../models/User');
-const Subscription = require('../models/Subscription');
+const bcrypt = require('bcryptjs');
+const { prisma, withCompat } = require('../config/prisma');
 
-/**
- * 1. Get Company Super Admin Overview & Telemetry
- * GET /api/company/overview
- */
 exports.getCompanyOverview = async (req, res) => {
   try {
     const orgId = req.user.organization;
@@ -17,17 +8,19 @@ exports.getCompanyOverview = async (req, res) => {
       return res.status(400).json({ success: false, error: 'No organization attached to account' });
     }
 
-    const org = await Organization.findById(orgId);
+    const org = await prisma.organization.findUnique({ where: { id: orgId } });
     if (!org) {
       return res.status(404).json({ success: false, error: 'Organization not found' });
     }
 
-    const subscription = await Subscription.findOne({ organization: orgId });
-    const employeeCount = await Employee.countDocuments({ organization: orgId, status: { $ne: 'terminated' } });
-    const departmentCount = await Department.countDocuments({ organization: orgId });
-    const branchCount = await Branch.countDocuments({ organization: orgId });
-    const shiftCount = await Shift.countDocuments({ organization: orgId });
-    const hrManagerCount = await User.countDocuments({ organization: orgId, role: 'hr_manager' });
+    const [subscription, employeeCount, departmentCount, branchCount, shiftCount, hrManagerCount] = await Promise.all([
+      prisma.subscription.findUnique({ where: { organizationId: orgId } }),
+      prisma.employee.count({ where: { organizationId: orgId, status: { not: 'terminated' } } }),
+      prisma.department.count({ where: { organizationId: orgId } }),
+      prisma.branch.count({ where: { organizationId: orgId } }),
+      prisma.shift.count({ where: { organizationId: orgId } }),
+      prisma.user.count({ where: { organizationId: orgId, role: 'hr_manager' } })
+    ]);
 
     const maxEmployees = subscription?.maxEmployees || 200;
     const plan = subscription?.plan || 'growth';
@@ -35,7 +28,7 @@ exports.getCompanyOverview = async (req, res) => {
     return res.status(200).json({
       success: true,
       data: {
-        organization: org,
+        organization: withCompat(org),
         subscription: {
           plan,
           status: subscription?.status || 'active',
@@ -60,18 +53,13 @@ exports.getCompanyOverview = async (req, res) => {
   }
 };
 
-/**
- * 2. Get & Update Company Profile
- * GET /api/company/profile
- * PATCH /api/company/profile
- */
 exports.getCompanyProfile = async (req, res) => {
   try {
-    const org = await Organization.findById(req.user.organization);
+    const org = await prisma.organization.findUnique({ where: { id: req.user.organization } });
     if (!org) {
       return res.status(404).json({ success: false, error: 'Organization not found' });
     }
-    return res.status(200).json({ success: true, organization: org });
+    return res.status(200).json({ success: true, organization: withCompat(org) });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
@@ -88,47 +76,45 @@ exports.updateCompanyProfile = async (req, res) => {
     if (contact) update.contact = contact;
     if (address) update.address = address;
 
-    const org = await Organization.findByIdAndUpdate(
-      req.user.organization,
-      { $set: update },
-      { new: true, runValidators: true }
-    );
+    const org = await prisma.organization.update({
+      where: { id: req.user.organization },
+      data: update
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Company profile updated successfully',
-      organization: org
+      organization: withCompat(org)
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
 };
 
-/**
- * 3. List Company Users (Company Admin, HR Managers, Employees)
- * GET /api/company/users
- */
 exports.getCompanyUsers = async (req, res) => {
   try {
-    const users = await User.find({ organization: req.user.organization })
-      .populate('department', 'name code')
-      .select('-password')
-      .sort({ role: 1, createdAt: -1 });
+    const users = await prisma.user.findMany({
+      where: { organizationId: req.user.organization },
+      include: { department: { select: { id: true, name: true, code: true } } },
+      orderBy: [{ role: 'asc' }, { createdAt: 'desc' }]
+    });
+
+    const sanitized = users.map(u => {
+      const c = { ...u };
+      delete c.password;
+      return withCompat(c);
+    });
 
     return res.status(200).json({
       success: true,
-      count: users.length,
-      users
+      count: sanitized.length,
+      users: sanitized
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
 };
 
-/**
- * 4. Create User (Specifically HR Manager, Department Manager, or Staff)
- * POST /api/company/users
- */
 exports.createCompanyUser = async (req, res) => {
   try {
     const { name, email, password, role = 'hr_manager', departmentId } = req.body;
@@ -142,7 +128,6 @@ exports.createCompanyUser = async (req, res) => {
 
     const cleanEmail = email.trim().toLowerCase();
 
-    // Prevent creating super_admin or sales_agent inside a tenant
     if (role === 'super_admin' || role === 'sales_agent') {
       return res.status(403).json({
         success: false,
@@ -150,8 +135,7 @@ exports.createCompanyUser = async (req, res) => {
       });
     }
 
-    // Check if user email already exists
-    const existing = await User.findOne({ email: cleanEmail });
+    const existing = await prisma.user.findUnique({ where: { email: cleanEmail } });
     if (existing) {
       return res.status(400).json({
         success: false,
@@ -161,32 +145,32 @@ exports.createCompanyUser = async (req, res) => {
 
     let dept = null;
     if (departmentId) {
-      dept = await Department.findOne({ _id: departmentId, organization: req.user.organization });
+      dept = await prisma.department.findFirst({ where: { id: departmentId, organizationId: req.user.organization } });
     } else {
-      dept = await Department.findOne({ organization: req.user.organization });
+      dept = await prisma.department.findFirst({ where: { organizationId: req.user.organization } });
     }
 
-    const newUser = new User({
-      name: name.trim(),
-      email: cleanEmail,
-      password: password,
-      role: role,
-      organization: req.user.organization,
-      department: dept?._id,
-      isActive: true
+    const hashedPassword = await bcrypt.hash(password, await bcrypt.genSalt(10));
+
+    const newUser = await prisma.user.create({
+      data: {
+        name: name.trim(),
+        email: cleanEmail,
+        password: hashedPassword,
+        role,
+        organizationId: req.user.organization,
+        departmentId: dept?.id || null,
+        isActive: true
+      }
     });
 
-    await newUser.save();
-
-    console.log(`[CompanyAdmin] Created new user: ${newUser.name} (${newUser.email}) Role: ${newUser.role}`);
-
-    const returnUser = newUser.toObject();
+    const returnUser = { ...newUser };
     delete returnUser.password;
 
     return res.status(201).json({
       success: true,
       message: `${role === 'hr_manager' ? 'HR Manager' : 'User'} created successfully!`,
-      user: returnUser
+      user: withCompat(returnUser)
     });
   } catch (error) {
     console.error('❌ Create Company User Error:', error);
@@ -194,10 +178,6 @@ exports.createCompanyUser = async (req, res) => {
   }
 };
 
-/**
- * 5. Reset User Password (HR Manager or Employee)
- * PATCH /api/company/users/:id/password
- */
 exports.resetUserPassword = async (req, res) => {
   try {
     const { newPassword } = req.body;
@@ -208,17 +188,19 @@ exports.resetUserPassword = async (req, res) => {
       });
     }
 
-    const user = await User.findOne({
-      _id: req.params.id,
-      organization: req.user.organization
+    const user = await prisma.user.findFirst({
+      where: { id: req.params.id, organizationId: req.user.organization }
     });
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found in your company.' });
     }
 
-    user.password = newPassword;
-    await user.save();
+    const hashedPassword = await bcrypt.hash(newPassword, await bcrypt.genSalt(10));
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword }
+    });
 
     return res.status(200).json({
       success: true,
@@ -229,59 +211,50 @@ exports.resetUserPassword = async (req, res) => {
   }
 };
 
-/**
- * 6. Toggle User Active / Inactive Status
- * PATCH /api/company/users/:id/status
- */
 exports.toggleUserStatus = async (req, res) => {
   try {
-    const user = await User.findOne({
-      _id: req.params.id,
-      organization: req.user.organization
+    const user = await prisma.user.findFirst({
+      where: { id: req.params.id, organizationId: req.user.organization }
     });
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found in your company.' });
     }
 
-    // Protect against self-deactivation of the main company admin
-    if (user._id.toString() === req.user.userId.toString()) {
+    if (user.id === req.user.userId) {
       return res.status(400).json({ success: false, error: 'You cannot deactivate your own administrative account.' });
     }
 
-    user.isActive = !user.isActive;
-    await user.save();
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: { isActive: !user.isActive }
+    });
 
     return res.status(200).json({
       success: true,
-      message: `User ${user.name} is now ${user.isActive ? 'Active' : 'Suspended'}.`,
-      isActive: user.isActive
+      message: `User ${updated.name} is now ${updated.isActive ? 'Active' : 'Suspended'}.`,
+      isActive: updated.isActive
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
 };
 
-/**
- * 7. Delete Company User
- * DELETE /api/company/users/:id
- */
 exports.deleteCompanyUser = async (req, res) => {
   try {
-    const user = await User.findOne({
-      _id: req.params.id,
-      organization: req.user.organization
+    const user = await prisma.user.findFirst({
+      where: { id: req.params.id, organizationId: req.user.organization }
     });
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found in your company.' });
     }
 
-    if (user._id.toString() === req.user.userId.toString()) {
+    if (user.id === req.user.userId) {
       return res.status(400).json({ success: false, error: 'Cannot delete your own admin account.' });
     }
 
-    await User.findByIdAndDelete(req.params.id);
+    await prisma.user.delete({ where: { id: user.id } });
 
     return res.status(200).json({
       success: true,

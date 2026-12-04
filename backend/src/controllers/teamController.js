@@ -1,27 +1,74 @@
-const Team = require('../models/Team');
+const { prisma, withCompat, getTenantOrg } = require('../config/prisma');
+
+// Helper to hydrate teamLeader and members from Employee table
+async function hydrateTeam(team) {
+  if (!team) return null;
+  const out = withCompat(team);
+  const memberIds = Array.isArray(team.memberIds) ? team.memberIds : [];
+
+  if (team.teamLeaderId) {
+    const leader = await prisma.employee.findUnique({
+      where: { id: team.teamLeaderId },
+      select: { id: true, firstName: true, lastName: true, email: true }
+    });
+    out.teamLeader = leader ? withCompat({ ...leader, name: `${leader.firstName} ${leader.lastName}`.trim() }) : null;
+  } else {
+    out.teamLeader = null;
+  }
+
+  if (memberIds.length > 0) {
+    const members = await prisma.employee.findMany({
+      where: { id: { in: memberIds } },
+      select: { id: true, firstName: true, lastName: true, email: true }
+    });
+    out.members = members.map(m => withCompat({ ...m, name: `${m.firstName} ${m.lastName}`.trim() }));
+  } else {
+    out.members = [];
+  }
+
+  out.teamSize = out.members.length + (out.teamLeader ? 1 : 0);
+  return out;
+}
 
 // Create Team
 const createTeam = async (req, res) => {
   try {
-    const teamData = {
-      ...req.body,
-      createdBy: req.user.userId
-    };
+    const {
+      name, code, organization, organizationId, branch, branchId, department, departmentId,
+      teamLeader, teamLeaderId, members, memberIds, description, goals, projects, status,
+      performanceMetrics, communication
+    } = req.body;
 
-    const team = new Team(teamData);
-    await team.save();
+    const orgId = getTenantOrg(req) || organizationId || organization;
 
-    // Populate the team data before returning
-    await team.populate('organization', 'name');
-    await team.populate('branch', 'name');
-    await team.populate('department', 'name');
-    await team.populate('teamLeader', 'name email');
-    await team.populate('members', 'name email');
+    const team = await prisma.team.create({
+      data: {
+        name: name?.trim(),
+        code: (code || `TEAM-${Date.now().toString(36)}`).toUpperCase().trim(),
+        organizationId: orgId,
+        branchId: branchId || branch,
+        departmentId: departmentId || department,
+        teamLeaderId: teamLeaderId || teamLeader || null,
+        memberIds: memberIds || members || [],
+        description: description || null,
+        goals: goals || [],
+        projects: projects || [],
+        status: status || 'active',
+        performanceMetrics: performanceMetrics || { productivity: 0, quality: 0, collaboration: 0 },
+        communication: communication || {},
+        createdById: req.user?.userId || null
+      },
+      include: {
+        organization: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+        department: { select: { id: true, name: true } }
+      }
+    });
 
     res.status(201).json({
       success: true,
       message: 'Team created successfully',
-      data: { team }
+      data: { team: await hydrateTeam(team) }
     });
   } catch (error) {
     console.error('❌ Create Team Error:', error.message);
@@ -35,36 +82,47 @@ const createTeam = async (req, res) => {
 
 // Get All Teams
 const getAllTeams = async (req, res) => {
+  const pageNum = parseInt(req.query?.page) || 1;
+  const limitNum = parseInt(req.query?.limit) || 10;
   try {
-    const { organization, branch, department, status, page = 1, limit = 10 } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (branch) query.branch = branch;
-    if (department) query.department = department;
-    if (status) query.status = status;
+    const { organization, branch, department, status } = req.query;
+    const where = {};
+    const tenantOrg = getTenantOrg(req);
+    if (tenantOrg) {
+      where.organizationId = tenantOrg;
+    } else if (organization) {
+      where.organizationId = organization;
+    }
+    if (branch) where.branchId = branch;
+    if (department) where.departmentId = department;
+    if (status) where.status = status;
 
-    const teams = await Team.find(query)
-      .populate('organization', 'name')
-      .populate('branch', 'name')
-      .populate('department', 'name')
-      .populate('teamLeader', 'name email')
-      .populate('members', 'name email')
-      .sort({ createdAt: -1 })
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+    const [teams, total] = await Promise.all([
+      prisma.team.findMany({
+        where,
+        include: {
+          organization: { select: { id: true, name: true } },
+          branch: { select: { id: true, name: true } },
+          department: { select: { id: true, name: true } }
+        },
+        orderBy: { createdAt: 'desc' },
+        take: limitNum,
+        skip: (pageNum - 1) * limitNum
+      }),
+      prisma.team.count({ where })
+    ]);
 
-    const total = await Team.countDocuments(query);
+    const hydratedTeams = await Promise.all(teams.map(hydrateTeam));
 
     res.status(200).json({
       success: true,
       data: {
-        teams,
+        teams: hydratedTeams,
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page: pageNum,
+          limit: limitNum,
           total,
-          pages: Math.ceil(total / limit)
+          pages: Math.ceil(total / limitNum)
         }
       }
     });
@@ -74,12 +132,7 @@ const getAllTeams = async (req, res) => {
       success: true,
       data: {
         teams: [],
-        pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
-          total: 0,
-          pages: 0
-        }
+        pagination: { page: pageNum, limit: limitNum, total: 0, pages: 0 }
       }
     });
   }
@@ -88,13 +141,14 @@ const getAllTeams = async (req, res) => {
 // Get Team by ID
 const getTeamById = async (req, res) => {
   try {
-    const team = await Team.findById(req.params.id)
-      .populate('organization', 'name')
-      .populate('branch', 'name')
-      .populate('department', 'name')
-      .populate('teamLeader', 'name email')
-      .populate('members', 'name email')
-      .populate('projects', 'name');
+    const team = await prisma.team.findUnique({
+      where: { id: req.params.id },
+      include: {
+        organization: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+        department: { select: { id: true, name: true } }
+      }
+    });
 
     if (!team) {
       return res.status(404).json({
@@ -105,7 +159,7 @@ const getTeamById = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: { team }
+      data: { team: await hydrateTeam(team) }
     });
   } catch (error) {
     console.error('❌ Get Team Error:', error.message);
@@ -120,32 +174,42 @@ const getTeamById = async (req, res) => {
 // Update Team
 const updateTeam = async (req, res) => {
   try {
-    const team = await Team.findByIdAndUpdate(
-      req.params.id,
-      { ...req.body, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
-
-    if (!team) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team not found'
-      });
+    const allowed = ['name', 'code', 'description', 'goals', 'projects', 'status', 'performanceMetrics', 'communication'];
+    const data = {};
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) {
+        data[key] = key === 'code' ? String(req.body[key]).toUpperCase().trim() : req.body[key];
+      }
+    }
+    if (req.body.organization || req.body.organizationId) data.organizationId = req.body.organizationId || req.body.organization;
+    if (req.body.branch || req.body.branchId) data.branchId = req.body.branchId || req.body.branch;
+    if (req.body.department || req.body.departmentId) data.departmentId = req.body.departmentId || req.body.department;
+    if (req.body.teamLeader !== undefined || req.body.teamLeaderId !== undefined) {
+      data.teamLeaderId = req.body.teamLeaderId || req.body.teamLeader || null;
+    }
+    if (req.body.members !== undefined || req.body.memberIds !== undefined) {
+      data.memberIds = req.body.memberIds || req.body.members || [];
     }
 
-    // Populate the updated team data
-    await team.populate('organization', 'name');
-    await team.populate('branch', 'name');
-    await team.populate('department', 'name');
-    await team.populate('teamLeader', 'name email');
-    await team.populate('members', 'name email');
+    const team = await prisma.team.update({
+      where: { id: req.params.id },
+      data,
+      include: {
+        organization: { select: { id: true, name: true } },
+        branch: { select: { id: true, name: true } },
+        department: { select: { id: true, name: true } }
+      }
+    });
 
     res.status(200).json({
       success: true,
       message: 'Team updated successfully',
-      data: { team }
+      data: { team: await hydrateTeam(team) }
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Team not found' });
+    }
     console.error('❌ Update Team Error:', error.message);
     res.status(500).json({
       success: false,
@@ -158,20 +222,18 @@ const updateTeam = async (req, res) => {
 // Delete Team
 const deleteTeam = async (req, res) => {
   try {
-    const team = await Team.findByIdAndDelete(req.params.id);
-
-    if (!team) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team not found'
-      });
-    }
+    await prisma.team.delete({
+      where: { id: req.params.id }
+    });
 
     res.status(200).json({
       success: true,
       message: 'Team deleted successfully'
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Team not found' });
+    }
     console.error('❌ Delete Team Error:', error.message);
     res.status(500).json({
       success: false,
@@ -185,26 +247,20 @@ const deleteTeam = async (req, res) => {
 const toggleTeamStatus = async (req, res) => {
   try {
     const { status } = req.body;
-    
-    const team = await Team.findByIdAndUpdate(
-      req.params.id,
-      { status, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
-
-    if (!team) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team not found'
-      });
-    }
+    const team = await prisma.team.update({
+      where: { id: req.params.id },
+      data: { status }
+    });
 
     res.status(200).json({
       success: true,
       message: `Team ${status} successfully`,
-      data: { team }
+      data: { team: withCompat(team) }
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Team not found' });
+    }
     console.error('❌ Toggle Team Status Error:', error.message);
     res.status(500).json({
       success: false,
@@ -218,31 +274,25 @@ const toggleTeamStatus = async (req, res) => {
 const addTeamMember = async (req, res) => {
   try {
     const { memberId } = req.body;
-    
-    const team = await Team.findById(req.params.id);
+    const team = await prisma.team.findUnique({ where: { id: req.params.id } });
     if (!team) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team not found'
-      });
+      return res.status(404).json({ success: false, error: 'Team not found' });
     }
 
-    if (team.members.includes(memberId)) {
-      return res.status(400).json({
-        success: false,
-        error: 'Employee is already a team member'
-      });
+    const currentMembers = Array.isArray(team.memberIds) ? team.memberIds : [];
+    if (currentMembers.includes(memberId)) {
+      return res.status(400).json({ success: false, error: 'Employee is already a team member' });
     }
 
-    team.members.push(memberId);
-    await team.save();
-
-    await team.populate('members', 'name email');
+    const updated = await prisma.team.update({
+      where: { id: team.id },
+      data: { memberIds: [...currentMembers, memberId] }
+    });
 
     res.status(200).json({
       success: true,
       message: 'Team member added successfully',
-      data: { team }
+      data: { team: await hydrateTeam(updated) }
     });
   } catch (error) {
     console.error('❌ Add Team Member Error:', error.message);
@@ -258,24 +308,21 @@ const addTeamMember = async (req, res) => {
 const removeTeamMember = async (req, res) => {
   try {
     const { memberId } = req.body;
-    
-    const team = await Team.findById(req.params.id);
+    const team = await prisma.team.findUnique({ where: { id: req.params.id } });
     if (!team) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team not found'
-      });
+      return res.status(404).json({ success: false, error: 'Team not found' });
     }
 
-    team.members = team.members.filter(id => id.toString() !== memberId);
-    await team.save();
-
-    await team.populate('members', 'name email');
+    const currentMembers = Array.isArray(team.memberIds) ? team.memberIds : [];
+    const updated = await prisma.team.update({
+      where: { id: team.id },
+      data: { memberIds: currentMembers.filter(id => id !== memberId) }
+    });
 
     res.status(200).json({
       success: true,
       message: 'Team member removed successfully',
-      data: { team }
+      data: { team: await hydrateTeam(updated) }
     });
   } catch (error) {
     console.error('❌ Remove Team Member Error:', error.message);
@@ -291,28 +338,20 @@ const removeTeamMember = async (req, res) => {
 const updateTeamLeader = async (req, res) => {
   try {
     const { teamLeaderId } = req.body;
-    
-    const team = await Team.findByIdAndUpdate(
-      req.params.id,
-      { teamLeader: teamLeaderId, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
-
-    if (!team) {
-      return res.status(404).json({
-        success: false,
-        error: 'Team not found'
-      });
-    }
-
-    await team.populate('teamLeader', 'name email');
+    const team = await prisma.team.update({
+      where: { id: req.params.id },
+      data: { teamLeaderId }
+    });
 
     res.status(200).json({
       success: true,
       message: 'Team leader updated successfully',
-      data: { team }
+      data: { team: await hydrateTeam(team) }
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Team not found' });
+    }
     console.error('❌ Update Team Leader Error:', error.message);
     res.status(500).json({
       success: false,

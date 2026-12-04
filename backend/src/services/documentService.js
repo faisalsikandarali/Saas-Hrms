@@ -1,159 +1,207 @@
-const Document = require('../models/Document');
 const fs = require('fs');
-const path = require('path');
+const { prisma, withCompat } = require('../config/prisma');
+
+const DOC_INCLUDE = {
+  uploadedBy: { select: { id: true, name: true, email: true } },
+  employee: { select: { id: true, firstName: true, lastName: true, email: true } }
+};
 
 class DocumentService {
-  /**
-   * Create document record
-   */
   static async createDocument(documentData) {
+    const doc = await prisma.document.create({
+      data: {
+        organizationId: documentData.organizationId || documentData.organization,
+        uploadedById: documentData.uploadedById || documentData.uploadedBy,
+        employeeId: documentData.employeeId || documentData.employee || null,
+        module: documentData.module,
+        referenceId: documentData.referenceId || null,
+        documentType: documentData.documentType,
+        fileName: documentData.fileName,
+        originalName: documentData.originalName,
+        fileUrl: documentData.fileUrl,
+        filePath: documentData.filePath,
+        fileSize: documentData.fileSize,
+        mimeType: documentData.mimeType,
+        fileExtension: documentData.fileExtension,
+        description: documentData.description || null,
+        tags: documentData.tags || [],
+        isPublic: Boolean(documentData.isPublic),
+        expiresAt: documentData.expiresAt || null,
+        metadata: documentData.metadata || {},
+        previousVersions: []
+      },
+      include: DOC_INCLUDE
+    });
+    return withCompat(doc);
+  }
+
+  static async getDocumentsByModule(organizationId, module, options = {}) {
+    const where = { organizationId, module, status: 'active' };
+    if (options.employee) where.employeeId = options.employee;
+    if (options.referenceId) where.referenceId = options.referenceId;
+    if (options.documentType) where.documentType = options.documentType;
+
+    const docs = await prisma.document.findMany({
+      where,
+      include: DOC_INCLUDE,
+      orderBy: { createdAt: 'desc' }
+    });
+    return withCompat(docs);
+  }
+
+  static async getDocumentsByEmployee(employeeId, options = {}) {
+    const where = { employeeId, status: 'active' };
+    if (options.module) where.module = options.module;
+    if (options.documentType) where.documentType = options.documentType;
+
+    const docs = await prisma.document.findMany({
+      where,
+      include: DOC_INCLUDE,
+      orderBy: { createdAt: 'desc' }
+    });
+    return withCompat(docs);
+  }
+
+  static async getDocumentById(documentId) {
+    const doc = await prisma.document.findUnique({
+      where: { id: documentId },
+      include: DOC_INCLUDE
+    });
+    return withCompat(doc);
+  }
+
+  static async updateDocument(documentId, updateData) {
     try {
-      const document = new Document(documentData);
-      await document.save();
-      return document;
-    } catch (error) {
-      console.error('❌ Document creation error:', error.message);
-      throw error;
+      const doc = await prisma.document.update({
+        where: { id: documentId },
+        data: updateData,
+        include: DOC_INCLUDE
+      });
+      return withCompat(doc);
+    } catch (e) {
+      if (e.code === 'P2025') return null;
+      throw e;
     }
   }
 
-  /**
-   * Get documents by module
-   */
-  static async getDocumentsByModule(organization, module, options = {}) {
-    return Document.getByModule(organization, module, options);
-  }
-
-  /**
-   * Get documents by employee
-   */
-  static async getDocumentsByEmployee(employeeId, options = {}) {
-    return Document.getByEmployee(employeeId, options);
-  }
-
-  /**
-   * Get document by ID
-   */
-  static async getDocumentById(documentId) {
-    return Document.findById(documentId)
-      .populate('uploadedBy', 'name email')
-      .populate('employee', 'fullName email');
-  }
-
-  /**
-   * Update document
-   */
-  static async updateDocument(documentId, updateData) {
-    return Document.findByIdAndUpdate(
-      documentId,
-      { ...updateData, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
-  }
-
-  /**
-   * Delete document (soft delete)
-   */
   static async deleteDocument(documentId) {
-    return Document.findByIdAndUpdate(
-      documentId,
-      { status: 'deleted', deletedAt: Date.now() },
-      { new: true }
-    );
+    try {
+      const doc = await prisma.document.update({
+        where: { id: documentId },
+        data: { status: 'deleted' }
+      });
+      return withCompat(doc);
+    } catch (e) {
+      if (e.code === 'P2025') return null;
+      throw e;
+    }
   }
 
-  /**
-   * Hard delete document (remove file from disk)
-   */
   static async hardDeleteDocument(documentId) {
-    const document = await Document.findById(documentId);
+    const document = await prisma.document.findUnique({ where: { id: documentId } });
     if (!document) {
       throw new Error('Document not found');
     }
 
-    // Delete file from disk
     if (document.filePath && fs.existsSync(document.filePath)) {
       fs.unlinkSync(document.filePath);
     }
 
-    // Delete document record
-    await Document.findByIdAndDelete(documentId);
-    return document;
+    await prisma.document.delete({ where: { id: documentId } });
+    return withCompat(document);
   }
 
-  /**
-   * Increment download count
-   */
   static async incrementDownloadCount(documentId) {
-    const document = await Document.findById(documentId);
-    if (document) {
-      await document.incrementDownload();
+    try {
+      const doc = await prisma.document.update({
+        where: { id: documentId },
+        data: {
+          downloadCount: { increment: 1 },
+          lastDownloadedAt: new Date()
+        }
+      });
+      return withCompat(doc);
+    } catch {
+      return null;
     }
-    return document;
   }
 
-  /**
-   * Create new version of document
-   */
   static async createNewVersion(documentId, newFileInfo, uploadedBy) {
-    const document = await Document.findById(documentId);
+    const document = await prisma.document.findUnique({ where: { id: documentId } });
     if (!document) {
       throw new Error('Document not found');
     }
 
-    return document.createNewVersion(newFileInfo, uploadedBy);
-  }
-
-  /**
-   * Mark expired documents
-   */
-  static async markExpiredDocuments() {
-    return Document.markExpired();
-  }
-
-  /**
-   * Get document statistics
-   */
-  static async getDocumentStatistics(organization) {
-    const totalDocuments = await Document.countDocuments({ organization, status: 'active' });
-    
-    const documentsByModule = await Document.aggregate([
-      { $match: { organization, status: 'active' } },
-      { $group: { _id: '$module', count: { $sum: 1 } } }
-    ]);
-
-    const documentsByType = await Document.aggregate([
-      { $match: { organization, status: 'active' } },
-      { $group: { _id: '$documentType', count: { $sum: 1 } } }
-    ]);
-
-    const totalSize = await Document.aggregate([
-      { $match: { organization, status: 'active' } },
-      { $group: { _id: null, totalSize: { $sum: '$fileSize' } } }
-    ]);
-
-    const expiringSoon = await Document.countDocuments({
-      organization,
-      status: 'active',
-      expiresAt: { $lte: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000) }
+    const prevVersions = Array.isArray(document.previousVersions) ? document.previousVersions : [];
+    prevVersions.push({
+      fileUrl: document.fileUrl,
+      filePath: document.filePath,
+      fileName: document.fileName,
+      version: document.version,
+      uploadedAt: document.updatedAt,
+      uploadedBy: document.uploadedById
     });
 
+    const updated = await prisma.document.update({
+      where: { id: documentId },
+      data: {
+        fileUrl: newFileInfo.fileUrl,
+        filePath: newFileInfo.filePath,
+        fileName: newFileInfo.fileName,
+        originalName: newFileInfo.originalName,
+        fileSize: newFileInfo.fileSize,
+        mimeType: newFileInfo.mimeType,
+        fileExtension: newFileInfo.fileExtension,
+        version: document.version + 1,
+        previousVersions: prevVersions,
+        uploadedById: uploadedBy
+      },
+      include: DOC_INCLUDE
+    });
+    return withCompat(updated);
+  }
+
+  static async markExpiredDocuments() {
+    return prisma.document.updateMany({
+      where: {
+        expiresAt: { lt: new Date() },
+        status: 'active'
+      },
+      data: { status: 'expired' }
+    });
+  }
+
+  static async getDocumentStatistics(organizationId) {
+    const docs = await prisma.document.findMany({
+      where: { organizationId, status: 'active' },
+      select: { module: true, documentType: true, fileSize: true, expiresAt: true }
+    });
+
+    const moduleMap = {};
+    const typeMap = {};
+    let totalSize = 0;
+    let expiringSoon = 0;
+    const soonThreshold = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+
+    for (const d of docs) {
+      moduleMap[d.module] = (moduleMap[d.module] || 0) + 1;
+      typeMap[d.documentType] = (typeMap[d.documentType] || 0) + 1;
+      totalSize += d.fileSize || 0;
+      if (d.expiresAt && d.expiresAt <= soonThreshold) expiringSoon++;
+    }
+
     return {
-      totalDocuments,
-      documentsByModule,
-      documentsByType,
-      totalSize: totalSize[0]?.totalSize || 0,
+      totalDocuments: docs.length,
+      documentsByModule: Object.entries(moduleMap).map(([_id, count]) => ({ _id, count })),
+      documentsByType: Object.entries(typeMap).map(([_id, count]) => ({ _id, count })),
+      totalSize,
       expiringSoon
     };
   }
 
-  /**
-   * Clean up expired documents
-   */
   static async cleanupExpiredDocuments() {
-    const expiredDocuments = await Document.find({
-      expiresAt: { $lt: new Date() },
-      status: 'active'
+    const expiredDocuments = await prisma.document.findMany({
+      where: { expiresAt: { lt: new Date() }, status: 'active' }
     });
 
     let deletedCount = 0;
@@ -162,78 +210,40 @@ class DocumentService {
         if (document.filePath && fs.existsSync(document.filePath)) {
           fs.unlinkSync(document.filePath);
         }
-        await Document.findByIdAndUpdate(document._id, { status: 'deleted' });
+        await prisma.document.update({
+          where: { id: document.id },
+          data: { status: 'deleted' }
+        });
         deletedCount++;
       } catch (error) {
-        console.error(`Error deleting expired document ${document._id}:`, error.message);
+        console.error(`Error deleting expired document ${document.id}:`, error.message);
       }
     }
 
     return { deletedCount, totalExpired: expiredDocuments.length };
   }
 
-  /**
-   * Validate file access
-   */
   static async validateDocumentAccess(documentId, userId, userRole) {
-    const document = await Document.findById(documentId);
-    if (!document) {
-      return { allowed: false, reason: 'Document not found' };
-    }
-
-    if (document.status !== 'active') {
-      return { allowed: false, reason: 'Document is not active' };
-    }
-
-    // Check if document is public
-    if (document.isPublic) {
-      return { allowed: true };
-    }
-
-    // Check if user is the uploader
-    if (document.uploadedBy.toString() === userId) {
-      return { allowed: true };
-    }
-
-    // Check if user is admin/manager
-    if (['super_admin', 'hr_manager', 'dept_manager'].includes(userRole)) {
-      return { allowed: true };
-    }
-
-    // Check if document belongs to employee's organization
-    // (Additional logic can be added based on organization access rules)
-
+    const document = await prisma.document.findUnique({ where: { id: documentId } });
+    if (!document) return { allowed: false, reason: 'Document not found' };
+    if (document.status !== 'active') return { allowed: false, reason: 'Document is not active' };
+    if (document.isPublic) return { allowed: true };
+    if (document.uploadedById === userId) return { allowed: true };
+    if (['super_admin', 'hr_manager', 'dept_manager', 'company_admin'].includes(userRole)) return { allowed: true };
     return { allowed: false, reason: 'Access denied' };
   }
 
-  /**
-   * Get file path for download
-   */
-  static getFilePath(documentId) {
-    return new Promise(async (resolve, reject) => {
-      try {
-        const document = await Document.findById(documentId);
-        if (!document) {
-          return reject(new Error('Document not found'));
-        }
+  static async getFilePath(documentId) {
+    const document = await prisma.document.findUnique({ where: { id: documentId } });
+    if (!document) throw new Error('Document not found');
+    if (document.status !== 'active') throw new Error('Document is not active');
+    if (!fs.existsSync(document.filePath)) throw new Error('File not found on server');
 
-        if (document.status !== 'active') {
-          return reject(new Error('Document is not active'));
-        }
-
-        if (!fs.existsSync(document.filePath)) {
-          return reject(new Error('File not found on server'));
-        }
-
-        resolve({
-          filePath: document.filePath,
-          fileName: document.originalName,
-          mimeType: document.mimeType
-        });
-      } catch (error) {
-        reject(error);
-      }
-    });
+    return {
+      filePath: document.filePath,
+      fileName: document.originalName,
+      mimeType: document.mimeType
+    };
   }
 }
 

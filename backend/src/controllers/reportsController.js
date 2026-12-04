@@ -1,86 +1,97 @@
-const Report = require('../models/Report');
-const ReportSchedule = require('../models/ReportSchedule');
-const DashboardConfig = require('../models/DashboardConfig');
-const Employee = require('../models/Employee');
-const Attendance = require('../models/Attendance');
-const Leave = require('../models/Leave');
-const Payroll = require('../models/Payroll');
-const PerformanceReview = require('../models/PerformanceReview');
-const Organization = require('../models/Organization');
-const Branch = require('../models/Branch');
-const Department = require('../models/Department');
-const AuditLog = require('../models/AuditLog');
+const { prisma, withCompat, getTenantOrg } = require('../config/prisma');
 
-// ============ Report Generation ============
+/**
+ * Resolve organizationId from query, user context, or default first org.
+ */
+async function resolveOrgId(req) {
+  const fromQuery = req.query?.organization || req.query?.organizationId;
+  if (fromQuery) return fromQuery;
+  const fromUser = getTenantOrg(req);
+  if (fromUser) return fromUser;
+  const firstOrg = await prisma.organization.findFirst({ select: { id: true } });
+  return firstOrg ? firstOrg.id : null;
+}
 
 // Generate Employee Report
 const generateEmployeeReport = async (req, res) => {
   try {
-    const { organization, department, branch, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (branch) query.branch = branch;
-    if (startDate) query.createdAt = { $gte: new Date(startDate) };
-    if (endDate) query.createdAt = { ...query.createdAt, $lte: new Date(endDate) };
+    const { organization, department, branch, status, exportFormat = 'pdf' } = req.query;
 
-    const employees = await Employee.find(query);
-    
+    const where = {};
+    if (organization) where.organizationId = organization;
+    if (department) where.departmentId = department;
+    if (branch) where.branchId = branch;
+    if (status) where.status = status;
+
+    const employees = await prisma.employee.findMany({
+      where,
+      include: {
+        department: { select: { id: true, name: true } },
+        designation: { select: { id: true, title: true } },
+        branch: { select: { id: true, name: true } },
+      },
+    });
+
     const reportData = {
       totalEmployees: employees.length,
-      activeEmployees: employees.filter(e => e.employmentStatus === 'active').length,
-      inactiveEmployees: employees.filter(e => e.employmentStatus === 'inactive').length,
+      activeEmployees: employees.filter((e) => e.status === 'active').length,
+      onLeave: employees.filter((e) => e.status === 'on_leave').length,
+      terminated: employees.filter((e) => e.status === 'terminated').length,
       byDepartment: {},
       byBranch: {},
       byEmploymentType: {},
-      byDesignation: {}
+      byGender: {},
+      averageTenure: 0,
     };
 
-    employees.forEach(emp => {
-      // Department breakdown
-      if (emp.department) {
-        reportData.byDepartment[emp.department] = (reportData.byDepartment[emp.department] || 0) + 1;
+    employees.forEach((emp) => {
+      const dept = emp.department?.name || 'Unassigned';
+      reportData.byDepartment[dept] = (reportData.byDepartment[dept] || 0) + 1;
+
+      const br = emp.branch?.name || 'Unassigned';
+      reportData.byBranch[br] = (reportData.byBranch[br] || 0) + 1;
+
+      if (emp.employmentType) {
+        reportData.byEmploymentType[emp.employmentType] =
+          (reportData.byEmploymentType[emp.employmentType] || 0) + 1;
       }
-      // Branch breakdown
-      if (emp.branch) {
-        reportData.byBranch[emp.branch] = (reportData.byBranch[emp.branch] || 0) + 1;
-      }
-      // Employment type breakdown
-      reportData.byEmploymentType[emp.employmentType] = (reportData.byEmploymentType[emp.employmentType] || 0) + 1;
-      // Designation breakdown
-      if (emp.designation) {
-        reportData.byDesignation[emp.designation] = (reportData.byDesignation[emp.designation] || 0) + 1;
+
+      if (emp.gender) {
+        reportData.byGender[emp.gender] = (reportData.byGender[emp.gender] || 0) + 1;
       }
     });
 
-    const report = new Report({
-      organization,
-      name: 'Employee Report',
-      reportCode: 'EMP_REPORT',
-      reportType: 'employee',
-      parameters: { dateRange: { startDate, endDate }, filters: { department, branch } },
-      data: reportData,
-      summary: { total: reportData.totalEmployees, active: reportData.activeEmployees },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
-
-    await report.save();
+    const orgId = await resolveOrgId(req);
+    let report = null;
+    if (orgId) {
+      report = await prisma.report.create({
+        data: {
+          organizationId: orgId,
+          name: 'Employee Report',
+          reportCode: `EMP_REPORT_${Date.now()}`,
+          reportType: 'employee',
+          parameters: { filters: { department, branch, status } },
+          data: reportData,
+          summary: { total: reportData.totalEmployees, active: reportData.activeEmployees },
+          exportFormat,
+          status: 'ready',
+          generatedById: req.user?.userId || null,
+          generatedAt: new Date(),
+        },
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: 'Employee report generated successfully',
-      data: { report, reportData }
+      data: { report: withCompat(report), reportData },
     });
   } catch (error) {
     console.error('❌ Generate Employee Report Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to generate employee report',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -89,61 +100,66 @@ const generateEmployeeReport = async (req, res) => {
 const generateAttendanceReport = async (req, res) => {
   try {
     const { organization, department, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (startDate) query.date = { $gte: new Date(startDate) };
-    if (endDate) query.date = { ...query.date, $lte: new Date(endDate) };
 
-    const attendanceRecords = await Attendance.find(query);
-    
-    const reportData = {
-      totalRecords: attendanceRecords.length,
-      present: attendanceRecords.filter(a => a.status === 'present').length,
-      absent: attendanceRecords.filter(a => a.status === 'absent').length,
-      late: attendanceRecords.filter(a => a.status === 'late').length,
-      halfDay: attendanceRecords.filter(a => a.status === 'half_day').length,
-      onLeave: attendanceRecords.filter(a => a.status === 'on_leave').length,
-      averageWorkingHours: 0,
-      totalOvertimeHours: 0,
-      attendanceRate: 0
-    };
-
-    if (attendanceRecords.length > 0) {
-      const totalHours = attendanceRecords.reduce((sum, a) => sum + (a.workingHours || 0), 0);
-      reportData.averageWorkingHours = totalHours / attendanceRecords.length;
-      reportData.totalOvertimeHours = attendanceRecords.reduce((sum, a) => sum + (a.overtimeHours || 0), 0);
-      reportData.attendanceRate = (reportData.present / attendanceRecords.length) * 100;
+    const where = {};
+    if (organization) where.organizationId = organization;
+    if (department) where.departmentId = department;
+    if (startDate || endDate) {
+      where.date = {};
+      if (startDate) where.date.gte = new Date(startDate);
+      if (endDate) where.date.lte = new Date(endDate);
     }
 
-    const report = new Report({
-      organization,
-      name: 'Attendance Report',
-      reportCode: 'ATT_REPORT',
-      reportType: 'attendance',
-      parameters: { dateRange: { startDate, endDate }, filters: { department } },
-      data: reportData,
-      summary: { attendanceRate: reportData.attendanceRate },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
+    const attendanceRecords = await prisma.attendance.findMany({ where });
 
-    await report.save();
+    const reportData = {
+      totalRecords: attendanceRecords.length,
+      present: attendanceRecords.filter((a) => a.status === 'present').length,
+      absent: attendanceRecords.filter((a) => a.status === 'absent').length,
+      late: attendanceRecords.filter((a) => a.status === 'late').length,
+      halfDay: attendanceRecords.filter((a) => a.status === 'half_day').length,
+      totalWorkingHours: attendanceRecords.reduce((sum, a) => sum + (a.workingHours || 0), 0),
+      totalOvertimeHours: attendanceRecords.reduce((sum, a) => sum + (a.overtimeHours || 0), 0),
+      attendanceRate: 0,
+    };
+
+    if (reportData.totalRecords > 0) {
+      reportData.attendanceRate = Number(
+        ((reportData.present / reportData.totalRecords) * 100).toFixed(2)
+      );
+    }
+
+    const orgId = await resolveOrgId(req);
+    let report = null;
+    if (orgId) {
+      report = await prisma.report.create({
+        data: {
+          organizationId: orgId,
+          name: 'Attendance Report',
+          reportCode: `ATT_REPORT_${Date.now()}`,
+          reportType: 'attendance',
+          parameters: { dateRange: { startDate, endDate }, filters: { department } },
+          data: reportData,
+          summary: { total: reportData.totalRecords, rate: reportData.attendanceRate },
+          exportFormat,
+          status: 'ready',
+          generatedById: req.user?.userId || null,
+          generatedAt: new Date(),
+        },
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: 'Attendance report generated successfully',
-      data: { report, reportData }
+      data: { report: withCompat(report), reportData },
     });
   } catch (error) {
     console.error('❌ Generate Attendance Report Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to generate attendance report',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -152,59 +168,70 @@ const generateAttendanceReport = async (req, res) => {
 const generateLeaveReport = async (req, res) => {
   try {
     const { organization, department, leaveType, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (leaveType) query.leaveType = leaveType;
-    if (startDate) query.startDate = { $gte: new Date(startDate) };
-    if (endDate) query.startDate = { ...query.startDate, $lte: new Date(endDate) };
 
-    const leaveRecords = await Leave.find(query);
-    
+    const where = {};
+    if (organization) where.organizationId = organization;
+    if (department) where.departmentId = department;
+    if (leaveType) where.leaveTypeId = leaveType;
+    if (startDate || endDate) {
+      where.startDate = {};
+      if (startDate) where.startDate.gte = new Date(startDate);
+      if (endDate) where.startDate.lte = new Date(endDate);
+    }
+
+    const leaveRecords = await prisma.leave.findMany({
+      where,
+      include: { leaveType: { select: { id: true, name: true } } },
+    });
+
     const reportData = {
       totalRequests: leaveRecords.length,
-      approved: leaveRecords.filter(l => l.status === 'approved').length,
-      pending: leaveRecords.filter(l => l.status === 'pending').length,
-      rejected: leaveRecords.filter(l => l.status === 'rejected').length,
-      cancelled: leaveRecords.filter(l => l.status === 'cancelled').length,
+      approved: leaveRecords.filter((l) => l.status === 'approved').length,
+      pending: leaveRecords.filter((l) => l.status === 'pending').length,
+      rejected: leaveRecords.filter((l) => l.status === 'rejected').length,
+      cancelled: leaveRecords.filter((l) => l.status === 'cancelled').length,
       totalLeaveDays: leaveRecords.reduce((sum, l) => sum + (l.totalDays || 0), 0),
       byLeaveType: {},
-      byStatus: {}
+      byStatus: {},
     };
 
-    leaveRecords.forEach(leave => {
-      reportData.byLeaveType[leave.leaveType] = (reportData.byLeaveType[leave.leaveType] || 0) + 1;
+    leaveRecords.forEach((leave) => {
+      const typeKey = leave.leaveType?.name || leave.leaveTypeId || 'Unknown';
+      reportData.byLeaveType[typeKey] = (reportData.byLeaveType[typeKey] || 0) + 1;
       reportData.byStatus[leave.status] = (reportData.byStatus[leave.status] || 0) + 1;
     });
 
-    const report = new Report({
-      organization,
-      name: 'Leave Report',
-      reportCode: 'LEAVE_REPORT',
-      reportType: 'leave',
-      parameters: { dateRange: { startDate, endDate }, filters: { department, leaveType } },
-      data: reportData,
-      summary: { totalRequests: reportData.totalRequests, approved: reportData.approved },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
-
-    await report.save();
+    const orgId = await resolveOrgId(req);
+    let report = null;
+    if (orgId) {
+      report = await prisma.report.create({
+        data: {
+          organizationId: orgId,
+          name: 'Leave Report',
+          reportCode: `LEAVE_REPORT_${Date.now()}`,
+          reportType: 'leave',
+          parameters: { dateRange: { startDate, endDate }, filters: { department, leaveType } },
+          data: reportData,
+          summary: { totalRequests: reportData.totalRequests, approved: reportData.approved },
+          exportFormat,
+          status: 'ready',
+          generatedById: req.user?.userId || null,
+          generatedAt: new Date(),
+        },
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: 'Leave report generated successfully',
-      data: { report, reportData }
+      data: { report: withCompat(report), reportData },
     });
   } catch (error) {
     console.error('❌ Generate Leave Report Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to generate leave report',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -213,59 +240,79 @@ const generateLeaveReport = async (req, res) => {
 const generatePayrollReport = async (req, res) => {
   try {
     const { organization, department, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (startDate) query['payPeriod.startDate'] = { $gte: new Date(startDate) };
-    if (endDate) query['payPeriod.startDate'] = { ...query['payPeriod.startDate'], $lte: new Date(endDate) };
 
-    const payrollRecords = await Payroll.find(query);
-    
+    const where = {};
+    if (organization) where.organizationId = organization;
+    if (department) where.departmentId = department;
+
+    let payrollRecords = await prisma.payroll.findMany({ where });
+    if (startDate || endDate) {
+      const start = startDate ? new Date(startDate) : null;
+      const end = endDate ? new Date(endDate) : null;
+      payrollRecords = payrollRecords.filter((p) => {
+        const pStart = p.payPeriod?.startDate ? new Date(p.payPeriod.startDate) : null;
+        if (!pStart) return true;
+        if (start && pStart < start) return false;
+        if (end && pStart > end) return false;
+        return true;
+      });
+    }
+
     const reportData = {
       totalPayrolls: payrollRecords.length,
       totalGrossSalary: payrollRecords.reduce((sum, p) => sum + (p.earnings?.grossSalary || 0), 0),
       totalNetSalary: payrollRecords.reduce((sum, p) => sum + (p.netSalary || 0), 0),
-      totalDeductions: payrollRecords.reduce((sum, p) => sum + (p.deductions?.totalDeductions || 0), 0),
+      totalDeductions: payrollRecords.reduce(
+        (sum, p) => sum + (p.deductions?.totalDeductions || 0),
+        0
+      ),
       byPaymentStatus: {},
-      averageSalary: 0
+      averageSalary: 0,
     };
 
-    payrollRecords.forEach(payroll => {
-      reportData.byPaymentStatus[payroll.paymentStatus] = (reportData.byPaymentStatus[payroll.paymentStatus] || 0) + 1;
+    payrollRecords.forEach((payroll) => {
+      reportData.byPaymentStatus[payroll.paymentStatus] =
+        (reportData.byPaymentStatus[payroll.paymentStatus] || 0) + 1;
     });
 
     if (payrollRecords.length > 0) {
       reportData.averageSalary = reportData.totalNetSalary / payrollRecords.length;
     }
 
-    const report = new Report({
-      organization,
-      name: 'Payroll Report',
-      reportCode: 'PAYROLL_REPORT',
-      reportType: 'payroll',
-      parameters: { dateRange: { startDate, endDate }, filters: { department } },
-      data: reportData,
-      summary: { totalPayrolls: reportData.totalPayrolls, totalNetSalary: reportData.totalNetSalary },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
-
-    await report.save();
+    const orgId = await resolveOrgId(req);
+    let report = null;
+    if (orgId) {
+      report = await prisma.report.create({
+        data: {
+          organizationId: orgId,
+          name: 'Payroll Report',
+          reportCode: `PAYROLL_REPORT_${Date.now()}`,
+          reportType: 'payroll',
+          parameters: { dateRange: { startDate, endDate }, filters: { department } },
+          data: reportData,
+          summary: {
+            totalPayrolls: reportData.totalPayrolls,
+            totalNetSalary: reportData.totalNetSalary,
+          },
+          exportFormat,
+          status: 'ready',
+          generatedById: req.user?.userId || null,
+          generatedAt: new Date(),
+        },
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: 'Payroll report generated successfully',
-      data: { report, reportData }
+      data: { report: withCompat(report), reportData },
     });
   } catch (error) {
     console.error('❌ Generate Payroll Report Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to generate payroll report',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -274,26 +321,38 @@ const generatePayrollReport = async (req, res) => {
 const generatePerformanceReport = async (req, res) => {
   try {
     const { organization, department, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (startDate) query['reviewPeriod.startDate'] = { $gte: new Date(startDate) };
-    if (endDate) query['reviewPeriod.startDate'] = { ...query['reviewPeriod.startDate'], $lte: new Date(endDate) };
 
-    const reviews = await PerformanceReview.find(query);
-    
+    const where = {};
+    if (organization) where.organizationId = organization;
+    if (department) {
+      where.employee = { departmentId: department };
+    }
+
+    let reviews = await prisma.performanceReview.findMany({ where });
+    if (startDate || endDate) {
+      const start = startDate ? new Date(startDate) : null;
+      const end = endDate ? new Date(endDate) : null;
+      reviews = reviews.filter((r) => {
+        const rStart = r.reviewPeriod?.startDate ? new Date(r.reviewPeriod.startDate) : null;
+        if (!rStart) return true;
+        if (start && rStart < start) return false;
+        if (end && rStart > end) return false;
+        return true;
+      });
+    }
+
     const reportData = {
       totalReviews: reviews.length,
       averageRating: 0,
       byRating: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
       byStatus: {},
-      overallPerformance: {}
+      overallPerformance: {},
     };
 
-    reviews.forEach(review => {
+    reviews.forEach((review) => {
       if (review.overallRating) {
-        reportData.byRating[review.overallRating] = (reportData.byRating[review.overallRating] || 0) + 1;
+        reportData.byRating[review.overallRating] =
+          (reportData.byRating[review.overallRating] || 0) + 1;
       }
       reportData.byStatus[review.status] = (reportData.byStatus[review.status] || 0) + 1;
     });
@@ -303,179 +362,55 @@ const generatePerformanceReport = async (req, res) => {
       reportData.averageRating = totalRating / reviews.length;
     }
 
-    const report = new Report({
-      organization,
-      name: 'Performance Report',
-      reportCode: 'PERF_REPORT',
-      reportType: 'performance',
-      parameters: { dateRange: { startDate, endDate }, filters: { department } },
-      data: reportData,
-      summary: { totalReviews: reportData.totalReviews, averageRating: reportData.averageRating },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
-
-    await report.save();
+    const orgId = await resolveOrgId(req);
+    let report = null;
+    if (orgId) {
+      report = await prisma.report.create({
+        data: {
+          organizationId: orgId,
+          name: 'Performance Report',
+          reportCode: `PERF_REPORT_${Date.now()}`,
+          reportType: 'performance',
+          parameters: { dateRange: { startDate, endDate }, filters: { department } },
+          data: reportData,
+          summary: {
+            totalReviews: reportData.totalReviews,
+            averageRating: reportData.averageRating,
+          },
+          exportFormat,
+          status: 'ready',
+          generatedById: req.user?.userId || null,
+          generatedAt: new Date(),
+        },
+      });
+    }
 
     res.status(200).json({
       success: true,
       message: 'Performance report generated successfully',
-      data: { report, reportData }
+      data: { report: withCompat(report), reportData },
     });
   } catch (error) {
     console.error('❌ Generate Performance Report Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to generate performance report',
-      details: error.message
+      details: error.message,
     });
   }
 };
 
-// Generate Training Report
-const generateTrainingReport = async (req, res) => {
-  try {
-    const { organization, department, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (startDate) query.startDate = { $gte: new Date(startDate) };
-    if (endDate) query.startDate = { ...query.startDate, $lte: new Date(endDate) };
-
-    const enrollments = await Enrollment.find(query);
-    
-    const reportData = {
-      totalEnrollments: enrollments.length,
-      completed: enrollments.filter(e => e.status === 'completed').length,
-      inProgress: enrollments.filter(e => e.status === 'in_progress').length,
-      averageCompletion: 0,
-      byTrainingType: {},
-      certificationsIssued: enrollments.filter(e => e.certificationIssued).length
-    };
-
-    enrollments.forEach(enrollment => {
-      reportData.averageCompletion += enrollment.completionPercentage || 0;
-    });
-
-    if (enrollments.length > 0) {
-      reportData.averageCompletion = reportData.averageCompletion / enrollments.length;
-    }
-
-    const report = new Report({
-      organization,
-      name: 'Training Report',
-      reportCode: 'TRAINING_REPORT',
-      reportType: 'training',
-      parameters: { dateRange: { startDate, endDate }, filters: { department } },
-      data: reportData,
-      summary: { totalEnrollments: reportData.totalEnrollments, completed: reportData.completed },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
-
-    await report.save();
-
-    res.status(200).json({
-      success: true,
-      message: 'Training report generated successfully',
-      data: { report, reportData }
-    });
-  } catch (error) {
-    console.error('❌ Generate Training Report Error:', error.message);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to generate training report',
-      details: error.message
-    });
-  }
-};
-
-// Generate Recruitment Report
-const generateRecruitmentReport = async (req, res) => {
-  try {
-    const { organization, department, startDate, endDate, exportFormat = 'pdf' } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
-    if (startDate) query.applicationDate = { $gte: new Date(startDate) };
-    if (endDate) query.applicationDate = { ...query.applicationDate, $lte: new Date(endDate) };
-
-    const applications = await Application.find(query);
-    
-    const reportData = {
-      totalApplications: applications.length,
-      shortlisted: applications.filter(a => a.status === 'shortlisted').length,
-      interviewed: applications.filter(a => a.status === 'interview').length,
-      selected: applications.filter(a => a.status === 'selected').length,
-      hired: applications.filter(a => a.status === 'hired').length,
-      rejected: applications.filter(a => a.status === 'rejected').length,
-      byStatus: {},
-      timeToHire: 0,
-      hireRate: 0
-    };
-
-    applications.forEach(app => {
-      reportData.byStatus[app.status] = (reportData.byStatus[app.status] || 0) + 1;
-    });
-
-    if (applications.length > 0) {
-      reportData.hireRate = (reportData.hired / applications.length) * 100;
-    }
-
-    const report = new Report({
-      organization,
-      name: 'Recruitment Report',
-      reportCode: 'RECRUITMENT_REPORT',
-      reportType: 'recruitment',
-      parameters: { dateRange: { startDate, endDate }, filters: { department } },
-      data: reportData,
-      summary: { totalApplications: reportData.totalApplications, hired: reportData.hired },
-      exportFormat,
-      status: 'ready',
-      generatedBy: req.user.userId,
-      generatedAt: new Date()
-    });
-
-    await report.save();
-
-    res.status(200).json({
-      success: true,
-      message: 'Recruitment report generated successfully',
-      data: { report, reportData }
-    });
-  } catch (error) {
-    console.error('❌ Generate Recruitment Report Error:', error.message);
-    res.status(500).json({
-      success: false,
-      error: 'Failed to generate recruitment report',
-      details: error.message
-    });
-  }
-};
-
-// Generate Dashboard Statistics
+// Get Dashboard Statistics
 const getDashboardStatistics = async (req, res) => {
   try {
-    const { organization, department } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (department) query.department = department;
+    const organization = req.query.organization || getTenantOrg(req);
+    const where = organization ? { organizationId: organization } : {};
 
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const endOfToday = new Date();
     endOfToday.setHours(23, 59, 59, 999);
 
-    const startOfMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
-
-    // Main counts
     const [
       organizationsCount,
       branchesCount,
@@ -484,36 +419,48 @@ const getDashboardStatistics = async (req, res) => {
       activeEmployees,
       attendanceToday,
       leavePending,
-      payrollThisMonth
+      payrollThisMonth,
     ] = await Promise.all([
-      Organization.countDocuments(organization ? { _id: organization } : {}).catch(() => 0),
-      Branch.countDocuments(organization ? { organization } : {}).catch(() => 0),
-      Department.countDocuments(organization ? { organization } : {}).catch(() => 0),
-      Employee.countDocuments(query).catch(() => 0),
-      Employee.countDocuments({ ...query, employmentStatus: 'active' }).catch(() => 0),
-      Attendance.countDocuments({ ...query, date: { $gte: startOfToday, $lte: endOfToday } }).catch(() => 0),
-      Leave.countDocuments({ ...query, status: 'pending' }).catch(() => 0),
-      Payroll.countDocuments({ ...query, 'payPeriod.startDate': { $gte: startOfMonth } }).catch(() => 0)
+      prisma.organization.count(),
+      prisma.branch.count({ where }),
+      prisma.department.count({ where }),
+      prisma.employee.count({ where }),
+      prisma.employee.count({ where: { ...where, status: 'active' } }),
+      prisma.attendance.count({
+        where: { ...where, date: { gte: startOfToday, lte: endOfToday } },
+      }),
+      prisma.leave.count({ where: { ...where, status: 'pending' } }),
+      prisma.payroll.count({ where }),
     ]);
 
-    // Real Chart 1: Employees by Department
+    // Chart 1: Employees by Department
     let employeeByDepartmentData = [];
     try {
-      const employeesByDept = await Employee.aggregate([
-        { $match: query },
-        { $group: { _id: '$department', count: { $sum: 1 } } },
-        { $lookup: { from: 'departments', localField: '_id', foreignField: '_id', as: 'deptInfo' } },
-        { $unwind: { path: '$deptInfo', preserveNullAndEmptyArrays: true } },
-        { $project: { name: { $ifNull: ['$deptInfo.name', 'Unassigned'] }, employees: '$count' } },
-        { $sort: { employees: -1 } },
-        { $limit: 8 }
-      ]);
-      employeeByDepartmentData = employeesByDept;
+      const grouped = await prisma.employee.groupBy({
+        by: ['departmentId'],
+        where,
+        _count: { _all: true },
+      });
+      const deptIds = grouped.map((g) => g.departmentId).filter(Boolean);
+      const depts = deptIds.length
+        ? await prisma.department.findMany({
+            where: { id: { in: deptIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+      const deptMap = Object.fromEntries(depts.map((d) => [d.id, d.name]));
+      employeeByDepartmentData = grouped
+        .map((g) => ({
+          name: g.departmentId ? deptMap[g.departmentId] || 'General' : 'General',
+          count: g._count._all,
+        }))
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 6);
     } catch (e) {
-      console.warn('Chart 1 aggregate warning:', e.message);
+      console.warn('Chart 1 empByDept warning:', e.message);
     }
 
-    // Real Chart 2: Weekly Attendance Trend (last 7 days)
+    // Chart 2: Attendance Trend (Last 7 Days)
     const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const attendanceTrendMap = {};
     for (let i = 6; i >= 0; i--) {
@@ -529,12 +476,15 @@ const getDashboardStatistics = async (req, res) => {
       sevenDaysAgo.setDate(sevenDaysAgo.getDate() - 6);
       sevenDaysAgo.setHours(0, 0, 0, 0);
 
-      const attendanceRecords = await Attendance.find({
-        ...query,
-        date: { $gte: sevenDaysAgo, $lte: endOfToday }
-      }).select('date status');
+      const attendanceRecords = await prisma.attendance.findMany({
+        where: {
+          ...where,
+          date: { gte: sevenDaysAgo, lte: endOfToday },
+        },
+        select: { date: true, status: true },
+      });
 
-      attendanceRecords.forEach(att => {
+      attendanceRecords.forEach((att) => {
         if (att.date) {
           const dateKey = new Date(att.date).toISOString().split('T')[0];
           if (attendanceTrendMap[dateKey]) {
@@ -552,28 +502,54 @@ const getDashboardStatistics = async (req, res) => {
 
     const attendanceTrendData = Object.values(attendanceTrendMap);
 
-    // Real Chart 3: Leave Distribution by Leave Type
+    // Chart 3: Leave Distribution by Leave Type
     let leaveDistributionData = [];
     try {
-      const leavesByType = await Leave.aggregate([
-        { $match: query },
-        { $group: { _id: '$leaveType', count: { $sum: 1 } } },
-        { $lookup: { from: 'leavetypes', localField: '_id', foreignField: '_id', as: 'typeInfo' } },
-        { $unwind: { path: '$typeInfo', preserveNullAndEmptyArrays: true } },
-        { $project: { name: { $ifNull: ['$typeInfo.name', 'General Leave'] }, value: '$count' } }
-      ]);
-      leaveDistributionData = leavesByType;
+      const groupedLeaves = await prisma.leave.groupBy({
+        by: ['leaveTypeId'],
+        where,
+        _count: { _all: true },
+      });
+      const typeIds = groupedLeaves.map((g) => g.leaveTypeId).filter(Boolean);
+      const types = typeIds.length
+        ? await prisma.leaveType.findMany({
+            where: { id: { in: typeIds } },
+            select: { id: true, name: true },
+          })
+        : [];
+      const typeMap = Object.fromEntries(types.map((t) => [t.id, t.name]));
+      leaveDistributionData = groupedLeaves.map((g) => ({
+        name: g.leaveTypeId ? typeMap[g.leaveTypeId] || 'General Leave' : 'General Leave',
+        value: g._count._all,
+      }));
     } catch (e) {
       console.warn('Chart 3 leave warning:', e.message);
     }
 
-    // Real Recent Activities from AuditLog
+    // Recent Activities from AuditLog
     let recentActivities = [];
     try {
-      recentActivities = await AuditLog.find(organization ? { organization } : {})
-        .sort({ timestamp: -1 })
-        .limit(6)
-        .select('action module message timestamp status userName severity entityType');
+      const logs = await prisma.auditLog.findMany({
+        where: organization ? { organizationId: organization } : {},
+        orderBy: { createdAt: 'desc' },
+        take: 6,
+        select: {
+          id: true,
+          action: true,
+          module: true,
+          description: true,
+          createdAt: true,
+          userName: true,
+          entityType: true,
+        },
+      });
+      recentActivities = logs.map((l) => ({
+        ...withCompat(l),
+        message: l.description,
+        timestamp: l.createdAt,
+        status: 'success',
+        severity: 'info',
+      }));
     } catch (e) {
       console.warn('AuditLog warning:', e.message);
     }
@@ -586,7 +562,7 @@ const getDashboardStatistics = async (req, res) => {
       activeEmployees: totalEmployees > 0 ? activeEmployees : 0,
       attendanceToday,
       leavePending,
-      payrollThisMonth
+      payrollThisMonth,
     };
 
     res.status(200).json({
@@ -596,17 +572,17 @@ const getDashboardStatistics = async (req, res) => {
         charts: {
           employeeByDepartment: employeeByDepartmentData,
           attendanceTrend: attendanceTrendData,
-          leaveDistribution: leaveDistributionData
+          leaveDistribution: leaveDistributionData,
         },
-        recentActivities
-      }
+        recentActivities,
+      },
     });
   } catch (error) {
     console.error('❌ Get Dashboard Statistics Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to get dashboard statistics',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -615,37 +591,42 @@ const getDashboardStatistics = async (req, res) => {
 const getReports = async (req, res) => {
   try {
     const { organization, reportType, status, page = 1, limit = 10 } = req.query;
-    
-    const query = {};
-    if (organization) query.organization = organization;
-    if (reportType) query.reportType = reportType;
-    if (status) query.status = status;
+    const pageNum = parseInt(page) || 1;
+    const limitNum = parseInt(limit) || 10;
 
-    const reports = await Report.find(query)
-      .sort({ createdAt: -1 })
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+    const where = {};
+    if (organization) where.organizationId = organization;
+    if (reportType) where.reportType = reportType;
+    if (status) where.status = status;
 
-    const total = await Report.countDocuments(query);
+    const [reports, total] = await Promise.all([
+      prisma.report.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: limitNum,
+        skip: (pageNum - 1) * limitNum,
+      }),
+      prisma.report.count({ where }),
+    ]);
 
     res.status(200).json({
       success: true,
       data: {
-        reports,
+        reports: withCompat(reports),
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page: pageNum,
+          limit: limitNum,
           total,
-          pages: Math.ceil(total / limit)
-        }
-      }
+          pages: Math.ceil(total / limitNum),
+        },
+      },
     });
   } catch (error) {
     console.error('❌ Get Reports Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to get reports',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -653,36 +634,34 @@ const getReports = async (req, res) => {
 // Export Report
 const exportReport = async (req, res) => {
   try {
-    const report = await Report.findById(req.params.id);
+    const report = await prisma.report.findUnique({ where: { id: req.params.id } });
     if (!report) {
       return res.status(404).json({
         success: false,
-        error: 'Report not found'
+        error: 'Report not found',
       });
     }
 
-    // Generate export based on format
-    // This is a placeholder - actual export implementation would use libraries like pdfkit, exceljs, etc.
     const exportData = {
-      reportId: report._id,
+      reportId: report.id,
       reportName: report.name,
       format: report.exportFormat,
       data: report.data,
       summary: report.summary,
-      exportedAt: new Date()
+      exportedAt: new Date(),
     };
 
     res.status(200).json({
       success: true,
       message: 'Report exported successfully',
-      data: { exportData }
+      data: { exportData },
     });
   } catch (error) {
     console.error('❌ Export Report Error:', error.message);
     res.status(500).json({
       success: false,
       error: 'Failed to export report',
-      details: error.message
+      details: error.message,
     });
   }
 };
@@ -695,5 +674,5 @@ module.exports = {
   generatePerformanceReport,
   getDashboardStatistics,
   getReports,
-  exportReport
+  exportReport,
 };

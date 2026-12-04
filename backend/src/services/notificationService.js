@@ -1,63 +1,85 @@
-const Notification = require('../models/Notification');
-const User = require('../models/User');
+const { prisma, withCompat } = require('../config/prisma');
+
+async function getDisplayName(userOrEmpId) {
+  if (!userOrEmpId) return 'Employee';
+  const u = await prisma.user.findUnique({ where: { id: userOrEmpId }, select: { name: true } });
+  if (u?.name) return u.name;
+  const emp = await prisma.employee.findUnique({
+    where: { id: userOrEmpId },
+    select: { firstName: true, lastName: true }
+  });
+  if (emp) return `${emp.firstName} ${emp.lastName}`.trim();
+  return 'Employee';
+}
 
 class NotificationService {
-  /**
-   * Create a notification
-   */
   static async createNotification(data) {
     try {
-      const notification = new Notification(data);
-      await notification.save();
-      return notification;
+      const notification = await prisma.notification.create({
+        data: {
+          recipientId: data.recipientId || data.recipient,
+          title: data.title,
+          message: data.message,
+          type: data.type,
+          module: data.module,
+          referenceId: data.referenceId || null,
+          priority: data.priority || 'medium',
+          actionRequired: Boolean(data.actionRequired),
+          actionUrl: data.actionUrl || null,
+          expiresAt: data.expiresAt || null,
+          metadata: data.metadata || {},
+          createdById: data.createdById || data.createdBy || null
+        }
+      });
+      return withCompat(notification);
     } catch (error) {
       console.error('❌ Notification creation error:', error.message);
-      throw error;
+      return null;
     }
   }
 
-  /**
-   * Send notification to multiple recipients
-   */
   static async sendBulkNotifications(recipients, notificationData) {
     try {
-      const notifications = recipients.map(recipient => ({
-        ...notificationData,
-        recipient
+      if (!Array.isArray(recipients) || recipients.length === 0) return [];
+      const rows = recipients.filter(Boolean).map(recipientId => ({
+        recipientId,
+        title: notificationData.title,
+        message: notificationData.message,
+        type: notificationData.type,
+        module: notificationData.module,
+        referenceId: notificationData.referenceId || null,
+        priority: notificationData.priority || 'medium',
+        actionRequired: Boolean(notificationData.actionRequired),
+        actionUrl: notificationData.actionUrl || null,
+        metadata: notificationData.metadata || {}
       }));
-      
-      await Notification.insertMany(notifications);
-      return notifications;
+      if (rows.length === 0) return [];
+      await prisma.notification.createMany({ data: rows });
+      return rows;
     } catch (error) {
       console.error('❌ Bulk notification error:', error.message);
-      throw error;
+      return [];
     }
   }
 
-  /**
-   * Leave Request Notifications
-   */
   static async notifyLeaveRequest(leaveId, employeeId, managerIds) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
+    const empName = await getDisplayName(employeeId);
+    await this.sendBulkNotifications(managerIds, {
       title: 'New Leave Request',
-      message: `${employee.name} has submitted a leave request`,
+      message: `${empName} has submitted a leave request`,
       type: 'leave_request',
       module: 'leave',
       referenceId: leaveId,
       priority: 'medium',
       actionRequired: true,
       actionUrl: `/leave/requests/${leaveId}`,
-      metadata: { employeeId, employeeName: employee.name }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
+      metadata: { employeeId, employeeName: empName }
+    });
   }
 
   static async notifyLeaveApproved(leaveId, employeeId) {
     await this.createNotification({
-      recipient: employeeId,
+      recipientId: employeeId,
       title: 'Leave Request Approved',
       message: 'Your leave request has been approved',
       type: 'leave_approved',
@@ -71,7 +93,7 @@ class NotificationService {
 
   static async notifyLeaveRejected(leaveId, employeeId, reason) {
     await this.createNotification({
-      recipient: employeeId,
+      recipientId: employeeId,
       title: 'Leave Request Rejected',
       message: `Your leave request has been rejected. Reason: ${reason}`,
       type: 'leave_rejected',
@@ -83,79 +105,64 @@ class NotificationService {
     });
   }
 
-  /**
-   * Attendance Notifications
-   */
   static async notifyCheckIn(attendanceId, employeeId, managerIds) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
+    const empName = await getDisplayName(employeeId);
+    await this.sendBulkNotifications(managerIds, {
       title: 'Employee Checked In',
-      message: `${employee.name} has checked in`,
+      message: `${empName} has checked in`,
       type: 'attendance_checkin',
       module: 'attendance',
       referenceId: attendanceId,
       priority: 'low',
       actionUrl: `/attendance/${attendanceId}`,
-      metadata: { employeeId, employeeName: employee.name }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
+      metadata: { employeeId, employeeName: empName }
+    });
   }
 
   static async notifyCheckOut(attendanceId, employeeId, managerIds) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
+    const empName = await getDisplayName(employeeId);
+    await this.sendBulkNotifications(managerIds, {
       title: 'Employee Checked Out',
-      message: `${employee.name} has checked out`,
+      message: `${empName} has checked out`,
       type: 'attendance_checkout',
       module: 'attendance',
       referenceId: attendanceId,
       priority: 'low',
       actionUrl: `/attendance/${attendanceId}`,
-      metadata: { employeeId, employeeName: employee.name }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
+      metadata: { employeeId, employeeName: empName }
+    });
   }
 
   static async notifyLateAttendance(attendanceId, employeeId, managerIds) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
+    const empName = await getDisplayName(employeeId);
+    await this.sendBulkNotifications(managerIds, {
       title: 'Late Attendance Alert',
-      message: `${employee.name} was late today`,
+      message: `${empName} was late today`,
       type: 'attendance_late',
       module: 'attendance',
       referenceId: attendanceId,
       priority: 'medium',
       actionUrl: `/attendance/${attendanceId}`,
-      metadata: { employeeId, employeeName: employee.name }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
+      metadata: { employeeId, employeeName: empName }
+    });
   }
 
   static async notifyMissingAttendance(employeeId, managerIds, date) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
+    const empName = await getDisplayName(employeeId);
+    await this.sendBulkNotifications(managerIds, {
       title: 'Missing Attendance',
-      message: `${employee.name} did not check in on ${date}`,
+      message: `${empName} did not check in on ${date}`,
       type: 'attendance_missing',
       module: 'attendance',
       priority: 'high',
       actionRequired: true,
       actionUrl: `/attendance?date=${date}`,
-      metadata: { employeeId, employeeName: employee.name, date }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
+      metadata: { employeeId, employeeName: empName, date }
+    });
   }
 
   static async notifyAttendanceCorrection(correctionId, managerIds) {
-    const notificationData = {
+    await this.sendBulkNotifications(managerIds, {
       title: 'Attendance Correction Request',
       message: 'An employee has requested attendance correction',
       type: 'attendance_correction',
@@ -165,16 +172,11 @@ class NotificationService {
       actionRequired: true,
       actionUrl: `/attendance/corrections/${correctionId}`,
       metadata: { correctionId }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
+    });
   }
 
-  /**
-   * Payroll Notifications
-   */
   static async notifyPayrollGenerated(payrollId, employeeIds) {
-    const notificationData = {
+    await this.sendBulkNotifications(employeeIds, {
       title: 'Payroll Generated',
       message: 'New payroll has been generated',
       type: 'payroll_generated',
@@ -183,14 +185,12 @@ class NotificationService {
       priority: 'high',
       actionUrl: `/payroll/${payrollId}`,
       metadata: { payrollId }
-    };
-
-    await this.sendBulkNotifications(employeeIds, notificationData);
+    });
   }
 
   static async notifyPayslipAvailable(payslipId, employeeId) {
     await this.createNotification({
-      recipient: employeeId,
+      recipientId: employeeId,
       title: 'Payslip Available',
       message: 'Your payslip is now available for download',
       type: 'payslip_available',
@@ -202,12 +202,9 @@ class NotificationService {
     });
   }
 
-  /**
-   * Performance Notifications
-   */
   static async notifyPerformanceReview(reviewId, employeeId, reviewerId) {
     await this.createNotification({
-      recipient: employeeId,
+      recipientId: employeeId,
       title: 'Performance Review Scheduled',
       message: 'You have a performance review scheduled',
       type: 'performance_review',
@@ -222,7 +219,7 @@ class NotificationService {
 
   static async notifyGoalAssigned(goalId, employeeId) {
     await this.createNotification({
-      recipient: employeeId,
+      recipientId: employeeId,
       title: 'New Goal Assigned',
       message: 'A new goal has been assigned to you',
       type: 'goal_assigned',
@@ -237,7 +234,7 @@ class NotificationService {
 
   static async notifyGoalDeadline(goalId, employeeId, deadline) {
     await this.createNotification({
-      recipient: employeeId,
+      recipientId: employeeId,
       title: 'Goal Deadline Approaching',
       message: `Your goal deadline is approaching: ${deadline}`,
       type: 'goal_deadline',
@@ -249,178 +246,55 @@ class NotificationService {
     });
   }
 
-  /**
-   * Training Notifications
-   */
-  static async notifyTrainingAssigned(trainingId, employeeIds) {
-    const notificationData = {
-      title: 'Training Assigned',
-      message: 'You have been assigned to a new training program',
-      type: 'training_assigned',
-      module: 'training',
-      referenceId: trainingId,
-      priority: 'medium',
-      actionRequired: true,
-      actionUrl: `/training/${trainingId}`,
-      metadata: { trainingId }
-    };
-
-    await this.sendBulkNotifications(employeeIds, notificationData);
-  }
-
-  static async notifyTrainingCompleted(trainingId, employeeId, managerIds) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
-      title: 'Training Completed',
-      message: `${employee.name} has completed the training`,
-      type: 'training_completed',
-      module: 'training',
-      referenceId: trainingId,
-      priority: 'low',
-      actionUrl: `/training/${trainingId}`,
-      metadata: { trainingId, employeeId, employeeName: employee.name }
-    };
-
-    await this.sendBulkNotifications(managerIds, notificationData);
-  }
-
-  static async notifyCertificateExpiring(certificationId, employeeId, managerIds, expiryDate) {
-    const employee = await User.findById(employeeId);
-    
-    const notificationData = {
-      title: 'Certificate Expiring Soon',
-      message: `${employee.name}'s certificate is expiring on ${expiryDate}`,
-      type: 'certificate_expiring',
-      module: 'training',
-      referenceId: certificationId,
-      priority: 'high',
-      actionRequired: true,
-      actionUrl: `/training/certifications/${certificationId}`,
-      metadata: { certificationId, employeeId, employeeName: employee.name, expiryDate }
-    };
-
-    await this.sendBulkNotifications([...managerIds, employeeId], notificationData);
-  }
-
-  /**
-   * Recruitment Notifications
-   */
-  static async notifyInterviewScheduled(interviewId, candidateId, interviewerIds) {
-    const notificationData = {
-      title: 'Interview Scheduled',
-      message: 'You have been scheduled for an interview',
-      type: 'interview_scheduled',
-      module: 'recruitment',
-      referenceId: interviewId,
-      priority: 'high',
-      actionRequired: true,
-      actionUrl: `/recruitment/interviews/${interviewId}`,
-      metadata: { interviewId, candidateId }
-    };
-
-    await this.sendBulkNotifications(interviewerIds, notificationData);
-  }
-
-  static async notifyInterviewRescheduled(interviewId, candidateId, interviewerIds) {
-    const notificationData = {
-      title: 'Interview Rescheduled',
-      message: 'Your interview has been rescheduled',
-      type: 'interview_rescheduled',
-      module: 'recruitment',
-      referenceId: interviewId,
-      priority: 'high',
-      actionRequired: true,
-      actionUrl: `/recruitment/interviews/${interviewId}`,
-      metadata: { interviewId, candidateId }
-    };
-
-    await this.sendBulkNotifications(interviewerIds, notificationData);
-  }
-
-  static async notifyJobOffer(offerId, candidateId) {
-    await this.createNotification({
-      recipient: candidateId,
-      title: 'Job Offer',
-      message: 'Congratulations! You have received a job offer',
-      type: 'job_offer',
-      module: 'recruitment',
-      referenceId: offerId,
-      priority: 'urgent',
-      actionRequired: true,
-      actionUrl: `/recruitment/offers/${offerId}`,
-      metadata: { offerId }
-    });
-  }
-
-  /**
-   * System Notifications
-   */
   static async notifySystem(message, recipientIds, priority = 'medium') {
-    const notificationData = {
+    await this.sendBulkNotifications(recipientIds, {
       title: 'System Notification',
-      message: message,
+      message,
       type: 'system',
       module: 'system',
-      priority: priority,
+      priority,
       metadata: { type: 'system' }
-    };
-
-    await this.sendBulkNotifications(recipientIds, notificationData);
-  }
-
-  /**
-   * Get notifications for a user
-   */
-  static async getUserNotifications(userId, options = {}) {
-    const {
-      unreadOnly = false,
-      type = null,
-      limit = 20,
-      skip = 0
-    } = options;
-
-    const query = { recipient: userId };
-    if (unreadOnly) query.isRead = false;
-    if (type) query.type = type;
-
-    return Notification.find(query)
-      .sort({ createdAt: -1 })
-      .limit(limit)
-      .skip(skip)
-      .populate('recipient', 'name email')
-      .populate('createdBy', 'name email');
-  }
-
-  /**
-   * Mark notifications as read
-   */
-  static async markAsRead(userId, notificationIds = null) {
-    return Notification.markAsRead(userId, notificationIds);
-  }
-
-  /**
-   * Get unread count
-   */
-  static async getUnreadCount(userId) {
-    return Notification.getUnreadCount(userId);
-  }
-
-  /**
-   * Delete notification
-   */
-  static async deleteNotification(notificationId, userId) {
-    return Notification.findOneAndDelete({
-      _id: notificationId,
-      recipient: userId
     });
   }
 
-  /**
-   * Clean up expired notifications
-   */
+  static async getUserNotifications(userId, options = {}) {
+    const { unreadOnly = false, type = null, limit = 20, skip = 0 } = options;
+    const where = { recipientId: userId };
+    if (unreadOnly) where.isRead = false;
+    if (type) where.type = type;
+
+    const list = await prisma.notification.findMany({
+      where,
+      include: { recipient: { select: { id: true, name: true, email: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: limit,
+      skip
+    });
+    return withCompat(list);
+  }
+
+  static async markAsRead(userId, notificationIds = null) {
+    const where = { recipientId: userId, isRead: false };
+    if (Array.isArray(notificationIds) && notificationIds.length > 0) {
+      where.id = { in: notificationIds };
+    }
+    return prisma.notification.updateMany({ where, data: { isRead: true } });
+  }
+
+  static async getUnreadCount(userId) {
+    return prisma.notification.count({ where: { recipientId: userId, isRead: false } });
+  }
+
+  static async deleteNotification(notificationId, userId) {
+    return prisma.notification.deleteMany({
+      where: { id: notificationId, recipientId: userId }
+    });
+  }
+
   static async cleanupExpiredNotifications() {
-    return Notification.deleteExpired();
+    return prisma.notification.deleteMany({
+      where: { expiresAt: { lt: new Date() } }
+    });
   }
 }
 

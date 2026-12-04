@@ -1,7 +1,4 @@
-const Subscription = require('../models/Subscription');
-const Organization = require('../models/Organization');
-const Employee = require('../models/Employee');
-const User = require('../models/User');
+const { prisma, withCompat } = require('../config/prisma');
 
 const PLAN_CONFIG = {
   starter: {
@@ -45,41 +42,50 @@ const PLAN_CONFIG = {
   }
 };
 
-/**
- * 1. Get Current Tenant Subscription
- * Endpoint: GET /api/subscription/current
- */
 exports.getCurrentSubscription = async (req, res) => {
   try {
     let orgId = req.user?.organization;
     if (!orgId && req.user?.userId) {
-      const u = await User.findById(req.user.userId).select('organization');
-      orgId = u?.organization;
+      const u = await prisma.user.findUnique({
+        where: { id: req.user.userId },
+        select: { organizationId: true }
+      });
+      orgId = u?.organizationId;
     }
     if (!orgId) {
       return res.status(400).json({ success: false, error: 'No organization attached to user' });
     }
 
-    let subscription = await Subscription.findOne({ organization: orgId }).populate('organization', 'name code size contact');
-    
-    // Auto-create default trial subscription if not yet initialized
+    let subscription = await prisma.subscription.findUnique({
+      where: { organizationId: orgId },
+      include: { organization: { select: { id: true, name: true, code: true, size: true, contact: true } } }
+    });
+
     if (!subscription) {
-      subscription = new Subscription({
-        organization: orgId,
-        plan: 'growth',
-        pricePKR: 18000,
-        maxEmployees: 200,
-        status: 'active'
+      subscription = await prisma.subscription.create({
+        data: {
+          organizationId: orgId,
+          plan: 'growth',
+          pricePKR: 18000,
+          maxEmployees: 200,
+          status: 'active',
+          features: PLAN_CONFIG.growth.features,
+          invoices: [],
+          trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+          currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
+        },
+        include: { organization: { select: { id: true, name: true, code: true, size: true, contact: true } } }
       });
-      await subscription.save();
     }
 
-    const employeeCount = await Employee.countDocuments({ organization: orgId, status: { $ne: 'terminated' } });
+    const employeeCount = await prisma.employee.count({
+      where: { organizationId: orgId, status: { not: 'terminated' } }
+    });
 
     return res.status(200).json({
       success: true,
       subscription: {
-        ...subscription.toObject(),
+        ...withCompat(subscription),
         usedEmployees: employeeCount,
         availableEmployees: Math.max(0, subscription.maxEmployees - employeeCount),
         seatUtilizationRate: ((employeeCount / subscription.maxEmployees) * 100).toFixed(1)
@@ -90,22 +96,18 @@ exports.getCurrentSubscription = async (req, res) => {
   }
 };
 
-/**
- * 2. Get All Subscriptions & MRR Telemetry (SuperAdmin)
- * Endpoint: GET /api/subscription/all
- */
 exports.getAllSubscriptions = async (req, res) => {
   try {
-    const subscriptions = await Subscription.find()
-      .populate('organization', 'name code contact status')
-      .sort({ createdAt: -1 });
+    const subscriptions = await prisma.subscription.findMany({
+      include: { organization: { select: { id: true, name: true, code: true, contact: true, status: true } } },
+      orderBy: { createdAt: 'desc' }
+    });
 
     const totalTenants = subscriptions.length;
     const activeTenants = subscriptions.filter(s => s.status === 'active' || s.status === 'trial').length;
     const totalMRR = subscriptions
       .filter(s => s.status === 'active')
       .reduce((sum, s) => sum + (s.pricePKR || 0), 0);
-
     const totalSeatsAllocated = subscriptions.reduce((sum, s) => sum + (s.maxEmployees || 0), 0);
 
     return res.status(200).json({
@@ -117,17 +119,13 @@ exports.getAllSubscriptions = async (req, res) => {
         totalSeatsAllocated,
         currency: 'PKR'
       },
-      subscriptions
+      subscriptions: withCompat(subscriptions)
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
 };
 
-/**
- * 3. Update / Upgrade Tenant Subscription Plan
- * Endpoint: PATCH /api/subscription/:orgId/plan
- */
 exports.updatePlan = async (req, res) => {
   try {
     const { orgId } = req.params;
@@ -138,35 +136,38 @@ exports.updatePlan = async (req, res) => {
     }
 
     const config = PLAN_CONFIG[plan];
-    const update = {
-      plan,
-      billingCycle,
-      pricePKR: config.pricePKR,
-      maxEmployees: config.maxEmployees,
-      features: config.features,
-      status: 'active'
-    };
-
-    const sub = await Subscription.findOneAndUpdate(
-      { organization: orgId },
-      { $set: update },
-      { new: true, upsert: true }
-    );
+    const sub = await prisma.subscription.upsert({
+      where: { organizationId: orgId },
+      update: {
+        plan,
+        billingCycle,
+        pricePKR: config.pricePKR,
+        maxEmployees: config.maxEmployees,
+        features: config.features,
+        status: 'active'
+      },
+      create: {
+        organizationId: orgId,
+        plan,
+        billingCycle,
+        pricePKR: config.pricePKR,
+        maxEmployees: config.maxEmployees,
+        features: config.features,
+        status: 'active',
+        invoices: []
+      }
+    });
 
     return res.status(200).json({
       success: true,
       message: `Tenant upgraded to ${plan.toUpperCase()} plan!`,
-      subscription: sub
+      subscription: withCompat(sub)
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
 };
 
-/**
- * 4. Suspend / Activate Tenant Subscription Status
- * Endpoint: PATCH /api/subscription/:orgId/status
- */
 exports.updateStatus = async (req, res) => {
   try {
     const { orgId } = req.params;
@@ -176,55 +177,58 @@ exports.updateStatus = async (req, res) => {
       return res.status(400).json({ success: false, error: 'Invalid status' });
     }
 
-    const sub = await Subscription.findOneAndUpdate(
-      { organization: orgId },
-      { $set: { status } },
-      { new: true }
-    );
+    const sub = await prisma.subscription.update({
+      where: { organizationId: orgId },
+      data: { status }
+    });
 
     return res.status(200).json({
       success: true,
       message: `Subscription status updated to '${status}'`,
-      subscription: sub
+      subscription: withCompat(sub)
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });
   }
 };
 
-/**
- * 5. Record Invoice / Payment
- * Endpoint: POST /api/subscription/:orgId/invoice
- */
 exports.recordInvoice = async (req, res) => {
   try {
     const { orgId } = req.params;
     const { amountPKR, paymentMethod } = req.body;
 
-    const sub = await Subscription.findOne({ organization: orgId });
+    const sub = await prisma.subscription.findUnique({ where: { organizationId: orgId } });
     if (!sub) {
       return res.status(404).json({ success: false, error: 'Subscription not found' });
     }
 
     const invoiceNumber = `INV-${Date.now().toString().slice(-6)}`;
-    sub.invoices.unshift({
-      invoiceNumber,
-      amountPKR: amountPKR || sub.pricePKR,
-      date: new Date(),
-      status: 'paid',
-      paymentMethod: paymentMethod || 'Direct Bank Wire'
-    });
+    const existingInvoices = Array.isArray(sub.invoices) ? sub.invoices : [];
+    const updatedInvoices = [
+      {
+        invoiceNumber,
+        amountPKR: amountPKR || sub.pricePKR,
+        date: new Date(),
+        status: 'paid',
+        paymentMethod: paymentMethod || 'Direct Bank Wire'
+      },
+      ...existingInvoices
+    ];
 
-    // Extend billing period by 30 days
-    sub.currentPeriodEnd = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-    sub.status = 'active';
-    await sub.save();
+    const updatedSub = await prisma.subscription.update({
+      where: { organizationId: orgId },
+      data: {
+        invoices: updatedInvoices,
+        currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        status: 'active'
+      }
+    });
 
     return res.status(200).json({
       success: true,
       message: 'Invoice payment recorded successfully',
       invoiceNumber,
-      subscription: sub
+      subscription: withCompat(updatedSub)
     });
   } catch (error) {
     return res.status(500).json({ success: false, error: error.message });

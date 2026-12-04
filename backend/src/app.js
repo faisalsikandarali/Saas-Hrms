@@ -1,15 +1,11 @@
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const express = require('express');
-const mongoose = require('mongoose');
 const cors = require('cors');
-const dns = require('dns');
-
-// Force DNS servers to resolve SRV records
-dns.setServers(['8.8.8.8', '8.8.4.4', '1.1.1.1']);
+const { prisma } = require('./config/prisma');
 
 const app = express();
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/hrms';
+let dbConnected = false;
 
 // Middleware
 app.use(cors());
@@ -80,17 +76,31 @@ app.get('/', (req, res) => {
   res.json({
     message: 'HRMS Backend Server is Running',
     status: 'active',
-    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected'
+    database: dbConnected ? 'connected (MySQL)' : 'disconnected'
   });
 });
 
 // Health Check Route
-app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'healthy',
-    database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected',
-    timestamp: new Date().toISOString()
-  });
+app.get('/api/health', async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    dbConnected = true;
+    res.json({
+      status: 'healthy',
+      database: 'connected',
+      engine: 'mysql',
+      timestamp: new Date().toISOString()
+    });
+  } catch (err) {
+    dbConnected = false;
+    res.status(503).json({
+      status: 'unhealthy',
+      database: 'disconnected',
+      engine: 'mysql',
+      error: err.message,
+      timestamp: new Date().toISOString()
+    });
+  }
 });
 
 // Error handling middleware
@@ -114,26 +124,18 @@ app.use((req, res) => {
   });
 });
 
-// MongoDB Connection
+// MySQL / Prisma Connection
 const connectDB = async () => {
   try {
-    console.log('🔗 Attempting to connect to MongoDB...');
-    await mongoose.connect(MONGODB_URI, {
-      serverSelectionTimeoutMS: 30000,
-      socketTimeoutMS: 45000,
-      connectTimeoutMS: 30000,
-      maxPoolSize: 10,
-      minPoolSize: 2,
-      retryWrites: true,
-      w: 'majority',
-      family: 4,
-      ssl: true
-    });
-    console.log('✅ MongoDB Connected Successfully');
-    console.log('📊 Database Connection Status:', mongoose.connection.readyState === 1 ? 'Connected' : 'Disconnected');
+    console.log('🔗 Attempting to connect to MySQL (Prisma)...');
+    await prisma.$connect();
+    await prisma.$queryRaw`SELECT 1`;
+    dbConnected = true;
+    console.log('✅ MySQL Connected Successfully via Prisma');
+    console.log('📊 Database Connection Status: Connected (MySQL)');
   } catch (error) {
-    console.error('❌ MongoDB Connection Error:', error.message);
-    console.error('🔍 Error Details:', error);
+    dbConnected = false;
+    console.error('❌ MySQL Connection Error:', error.message);
     console.log('⚠️  Running without database connection (some features may not work)');
   }
 };

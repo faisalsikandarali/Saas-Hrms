@@ -1,20 +1,35 @@
-const Organization = require('../models/Organization');
+const { prisma, withCompat } = require('../config/prisma');
 
 // Create Organization
 const createOrganization = async (req, res) => {
   try {
-    const organizationData = {
-      ...req.body,
-      createdBy: req.user.userId
-    };
+    const {
+      name, code, legalName, logo, industry, size,
+      description, contact, address, socialMedia, status, settings
+    } = req.body;
 
-    const organization = new Organization(organizationData);
-    await organization.save();
+    const organization = await prisma.organization.create({
+      data: {
+        name: name?.trim(),
+        code: (code || `ORG-${Date.now().toString(36)}`).toUpperCase().trim(),
+        legalName: legalName || null,
+        logo: logo || null,
+        industry: industry || null,
+        size: size || null,
+        description: description || null,
+        contact: contact || {},
+        address: address || {},
+        socialMedia: socialMedia || {},
+        status: status || 'active',
+        settings: settings || { workingHours: { start: '09:00', end: '18:00' }, timezone: 'UTC', currency: 'USD' },
+        createdById: req.user?.userId || null
+      }
+    });
 
     res.status(201).json({
       success: true,
       message: 'Organization created successfully',
-      data: { organization }
+      data: { organization: withCompat(organization) }
     });
   } catch (error) {
     console.error('❌ Create Organization Error:', error.message);
@@ -30,27 +45,31 @@ const createOrganization = async (req, res) => {
 const getAllOrganizations = async (req, res) => {
   try {
     const { status, page = 1, limit = 10 } = req.query;
-    
-    const query = {};
-    if (status) query.status = status;
+    const pageNum = parseInt(page) || 1;
+    const limitNum = parseInt(limit) || 10;
 
-    const organizations = await Organization.find(query)
-      .populate('createdBy', 'name email')
-      .sort({ createdAt: -1 })
-      .limit(limit * 1)
-      .skip((page - 1) * limit);
+    const where = {};
+    if (status) where.status = status;
 
-    const total = await Organization.countDocuments(query);
+    const [organizations, total] = await Promise.all([
+      prisma.organization.findMany({
+        where,
+        orderBy: { createdAt: 'desc' },
+        take: limitNum,
+        skip: (pageNum - 1) * limitNum
+      }),
+      prisma.organization.count({ where })
+    ]);
 
     res.status(200).json({
       success: true,
       data: {
-        organizations,
+        organizations: withCompat(organizations),
         pagination: {
-          page: parseInt(page),
-          limit: parseInt(limit),
+          page: pageNum,
+          limit: limitNum,
           total,
-          pages: Math.ceil(total / limit)
+          pages: Math.ceil(total / limitNum)
         }
       }
     });
@@ -59,15 +78,11 @@ const getAllOrganizations = async (req, res) => {
     const pageNum = parseInt(req.query?.page) || 1;
     const limitNum = parseInt(req.query?.limit) || 10;
     res.status(500).json({
-      success: true,
+      success: false,
+      error: 'Failed to fetch organizations',
       data: {
         organizations: [],
-        pagination: {
-          page: pageNum,
-          limit: limitNum,
-          total: 0,
-          pages: 0
-        }
+        pagination: { page: pageNum, limit: limitNum, total: 0, pages: 0 }
       }
     });
   }
@@ -76,8 +91,9 @@ const getAllOrganizations = async (req, res) => {
 // Get Organization by ID
 const getOrganizationById = async (req, res) => {
   try {
-    const organization = await Organization.findById(req.params.id)
-      .populate('createdBy', 'name email');
+    const organization = await prisma.organization.findUnique({
+      where: { id: req.params.id }
+    });
 
     if (!organization) {
       return res.status(404).json({
@@ -88,7 +104,7 @@ const getOrganizationById = async (req, res) => {
 
     res.status(200).json({
       success: true,
-      data: { organization }
+      data: { organization: withCompat(organization) }
     });
   } catch (error) {
     console.error('❌ Get Organization Error:', error.message);
@@ -103,25 +119,28 @@ const getOrganizationById = async (req, res) => {
 // Update Organization
 const updateOrganization = async (req, res) => {
   try {
-    const organization = await Organization.findByIdAndUpdate(
-      req.params.id,
-      { ...req.body, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
-
-    if (!organization) {
-      return res.status(404).json({
-        success: false,
-        error: 'Organization not found'
-      });
+    const allowed = ['name', 'code', 'legalName', 'logo', 'industry', 'size', 'description', 'contact', 'address', 'socialMedia', 'status', 'settings'];
+    const data = {};
+    for (const key of allowed) {
+      if (req.body[key] !== undefined) {
+        data[key] = key === 'code' ? String(req.body[key]).toUpperCase().trim() : req.body[key];
+      }
     }
+
+    const organization = await prisma.organization.update({
+      where: { id: req.params.id },
+      data
+    });
 
     res.status(200).json({
       success: true,
       message: 'Organization updated successfully',
-      data: { organization }
+      data: { organization: withCompat(organization) }
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Organization not found' });
+    }
     console.error('❌ Update Organization Error:', error.message);
     res.status(500).json({
       success: false,
@@ -134,20 +153,18 @@ const updateOrganization = async (req, res) => {
 // Delete Organization
 const deleteOrganization = async (req, res) => {
   try {
-    const organization = await Organization.findByIdAndDelete(req.params.id);
-
-    if (!organization) {
-      return res.status(404).json({
-        success: false,
-        error: 'Organization not found'
-      });
-    }
+    await prisma.organization.delete({
+      where: { id: req.params.id }
+    });
 
     res.status(200).json({
       success: true,
       message: 'Organization deleted successfully'
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Organization not found' });
+    }
     console.error('❌ Delete Organization Error:', error.message);
     res.status(500).json({
       success: false,
@@ -161,26 +178,21 @@ const deleteOrganization = async (req, res) => {
 const toggleOrganizationStatus = async (req, res) => {
   try {
     const { status } = req.body;
-    
-    const organization = await Organization.findByIdAndUpdate(
-      req.params.id,
-      { status, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
 
-    if (!organization) {
-      return res.status(404).json({
-        success: false,
-        error: 'Organization not found'
-      });
-    }
+    const organization = await prisma.organization.update({
+      where: { id: req.params.id },
+      data: { status }
+    });
 
     res.status(200).json({
       success: true,
       message: `Organization ${status} successfully`,
-      data: { organization }
+      data: { organization: withCompat(organization) }
     });
   } catch (error) {
+    if (error.code === 'P2025') {
+      return res.status(404).json({ success: false, error: 'Organization not found' });
+    }
     console.error('❌ Toggle Organization Status Error:', error.message);
     res.status(500).json({
       success: false,

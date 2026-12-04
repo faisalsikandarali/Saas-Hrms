@@ -1,6 +1,6 @@
-const User = require('../models/User');
-const Employee = require('../models/Employee');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
+const { prisma, withCompat } = require('../config/prisma');
 
 // Generate JWT Token
 const generateToken = (userId, role, organization = null) => {
@@ -11,13 +11,28 @@ const generateToken = (userId, role, organization = null) => {
   );
 };
 
+const sanitizeUser = (user) => {
+  if (!user) return null;
+  const copy = { ...user };
+  delete copy.password;
+  if (copy.organizationId && !copy.organization) {
+    copy.organization = copy.organizationId;
+  }
+  if (copy.departmentId && !copy.department) {
+    copy.department = copy.departmentId;
+  }
+  return withCompat(copy);
+};
+
 // Register User
 const register = async (req, res) => {
   try {
     const { name, email, password, role, organization, department } = req.body;
+    const normalizedEmail = (email || '').toLowerCase().trim();
 
-    // Check if user already exists
-    const existingUser = await User.findOne({ email });
+    const existingUser = await prisma.user.findUnique({
+      where: { email: normalizedEmail }
+    });
     if (existingUser) {
       return res.status(400).json({
         success: false,
@@ -25,26 +40,27 @@ const register = async (req, res) => {
       });
     }
 
-    // Create new user
-    const user = new User({
-      name,
-      email,
-      password,
-      role,
-      organization,
-      department
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(password, salt);
+
+    const user = await prisma.user.create({
+      data: {
+        name: name?.trim(),
+        email: normalizedEmail,
+        password: hashedPassword,
+        role: role || 'employee',
+        organizationId: organization || null,
+        departmentId: department || null
+      }
     });
 
-    await user.save();
-
-    // Generate token
-    const token = generateToken(user._id, user.role, user.organization);
+    const token = generateToken(user.id, user.role, user.organizationId);
 
     res.status(201).json({
       success: true,
       message: 'User registered successfully',
       data: {
-        user: user.toJSON(),
+        user: sanitizeUser(user),
         token
       }
     });
@@ -62,9 +78,11 @@ const register = async (req, res) => {
 const login = async (req, res) => {
   try {
     const { email, password } = req.body;
+    const normalizedEmail = (email || '').toLowerCase().trim();
 
-    // Find user by email
-    const user = await User.findOne({ email });
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail }
+    });
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -72,7 +90,6 @@ const login = async (req, res) => {
       });
     }
 
-    // Check if user is active
     if (!user.isActive) {
       return res.status(403).json({
         success: false,
@@ -80,8 +97,7 @@ const login = async (req, res) => {
       });
     }
 
-    // Compare password
-    const isPasswordValid = await user.comparePassword(password);
+    const isPasswordValid = await bcrypt.compare(password, user.password);
     if (!isPasswordValid) {
       return res.status(401).json({
         success: false,
@@ -89,17 +105,20 @@ const login = async (req, res) => {
       });
     }
 
-    // Update last login
-    user.lastLogin = new Date();
-    await user.save();
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: { lastLogin: new Date() }
+    });
 
-    // Generate token
-    const token = generateToken(user._id, user.role, user.organization);
-    const emp = await Employee.findOne({ user: user._id });
-    const userData = user.toJSON();
+    const token = generateToken(updatedUser.id, updatedUser.role, updatedUser.organizationId);
+    const emp = await prisma.employee.findFirst({
+      where: { userId: updatedUser.id }
+    });
+
+    const userData = sanitizeUser(updatedUser);
     if (emp) {
       userData.employeeId = emp.employeeId;
-      userData.employee = emp._id;
+      userData.employee = emp.id;
     }
 
     res.status(200).json({
@@ -123,7 +142,9 @@ const login = async (req, res) => {
 // Get Current User
 const getCurrentUser = async (req, res) => {
   try {
-    const user = await User.findById(req.user.userId);
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.userId }
+    });
     if (!user) {
       return res.status(404).json({
         success: false,
@@ -131,11 +152,13 @@ const getCurrentUser = async (req, res) => {
       });
     }
 
-    const emp = await Employee.findOne({ user: user._id });
-    const userData = user.toJSON();
+    const emp = await prisma.employee.findFirst({
+      where: { userId: user.id }
+    });
+    const userData = sanitizeUser(user);
     if (emp) {
       userData.employeeId = emp.employeeId;
-      userData.employee = emp._id;
+      userData.employee = emp.id;
     }
 
     res.status(200).json({
@@ -174,35 +197,45 @@ const logout = async (req, res) => {
 // Get Complete User & Employee Profile
 const getProfile = async (req, res) => {
   try {
-    const user = await User.findById(req.user.userId)
-      .populate('organization', 'name code legalName contact address')
-      .populate('department', 'name code');
+    const user = await prisma.user.findUnique({
+      where: { id: req.user.userId },
+      include: {
+        organization: { select: { id: true, name: true, code: true, legalName: true, contact: true, address: true } },
+        department: { select: { id: true, name: true, code: true } }
+      }
+    });
 
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
 
-    // Attempt to find linked employee record
-    const employee = await Employee.findOne({
-      $or: [{ user: user._id }, { email: user.email }]
-    })
-      .populate('department', 'name code')
-      .populate('designation', 'title code')
-      .populate('branch', 'name code address')
-      .populate('organization', 'name code');
+    const employee = await prisma.employee.findFirst({
+      where: {
+        OR: [{ userId: user.id }, { email: user.email }]
+      },
+      include: {
+        department: { select: { id: true, name: true, code: true } },
+        designation: { select: { id: true, title: true, code: true } },
+        branch: { select: { id: true, name: true, code: true, address: true } },
+        organization: { select: { id: true, name: true, code: true } }
+      }
+    });
+
+    const empCompat = withCompat(employee);
+    const userCompat = sanitizeUser(user);
 
     const profileData = {
-      user: user.toJSON(),
-      employee: employee ? employee.toObject() : null,
+      user: userCompat,
+      employee: empCompat,
       role: user.role,
       name: user.name,
       email: user.email,
       phone: employee?.phone || user.phone || '',
       avatar: user.avatar || employee?.profilePhoto || null,
-      organization: user.organization || employee?.organization || null,
-      department: employee?.department || user.department || null,
-      designation: employee?.designation || null,
-      branch: employee?.branch || null,
+      organization: userCompat.organization || empCompat?.organization || null,
+      department: empCompat?.department || userCompat.department || null,
+      designation: empCompat?.designation || null,
+      branch: empCompat?.branch || null,
       employeeId: employee?.employeeId || null,
       joiningDate: employee?.joiningDate || null,
       employmentType: employee?.employmentType || 'full_time',
@@ -224,37 +257,43 @@ const getProfile = async (req, res) => {
   }
 };
 
-// Update Profile (Name, Phone, Avatar, Address, Emergency Contact, Skills)
+// Update Profile
 const updateProfile = async (req, res) => {
   try {
     const { name, phone, avatar, address, emergencyContact, skills } = req.body;
 
-    const user = await User.findById(req.user.userId);
+    const user = await prisma.user.findUnique({ where: { id: req.user.userId } });
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
 
-    if (name && name.trim()) user.name = name.trim();
-    if (phone !== undefined) user.phone = phone.trim();
-    if (avatar !== undefined) user.avatar = avatar;
-    user.updatedAt = new Date();
-    await user.save();
+    const userUpdate = {};
+    if (name && name.trim()) userUpdate.name = name.trim();
+    if (phone !== undefined) userUpdate.phone = phone.trim();
+    if (avatar !== undefined) userUpdate.avatar = avatar;
 
-    // Sync with Employee record if exists
-    let employee = await Employee.findOne({
-      $or: [{ user: user._id }, { email: user.email }]
+    const updatedUser = await prisma.user.update({
+      where: { id: user.id },
+      data: userUpdate
+    });
+
+    let employee = await prisma.employee.findFirst({
+      where: {
+        OR: [{ userId: user.id }, { email: user.email }]
+      }
     });
 
     if (employee) {
+      const empUpdate = {};
       if (name && name.trim()) {
         const parts = name.trim().split(' ');
-        employee.firstName = parts[0] || employee.firstName;
-        employee.lastName = parts.slice(1).join(' ') || employee.lastName || parts[0];
+        empUpdate.firstName = parts[0] || employee.firstName;
+        empUpdate.lastName = parts.slice(1).join(' ') || employee.lastName || parts[0];
       }
-      if (phone !== undefined) employee.phone = phone.trim();
-      if (avatar !== undefined) employee.profilePhoto = avatar;
+      if (phone !== undefined) empUpdate.phone = phone.trim();
+      if (avatar !== undefined) empUpdate.profilePhoto = avatar;
       if (address && typeof address === 'object') {
-        employee.address = {
+        empUpdate.address = {
           street: address.street || employee.address?.street || '',
           city: address.city || employee.address?.city || '',
           state: address.state || employee.address?.state || '',
@@ -263,7 +302,7 @@ const updateProfile = async (req, res) => {
         };
       }
       if (emergencyContact && typeof emergencyContact === 'object') {
-        employee.emergencyContact = {
+        empUpdate.emergencyContact = {
           name: emergencyContact.name || employee.emergencyContact?.name || '',
           relationship: emergencyContact.relationship || employee.emergencyContact?.relationship || '',
           phone: emergencyContact.phone || employee.emergencyContact?.phone || '',
@@ -271,17 +310,21 @@ const updateProfile = async (req, res) => {
         };
       }
       if (Array.isArray(skills)) {
-        employee.skills = skills;
+        empUpdate.skills = skills;
       }
-      await employee.save();
+
+      employee = await prisma.employee.update({
+        where: { id: employee.id },
+        data: empUpdate
+      });
     }
 
     return res.status(200).json({
       success: true,
       message: 'Profile updated successfully',
       data: {
-        user: user.toJSON(),
-        employee: employee ? employee.toObject() : null
+        user: sanitizeUser(updatedUser),
+        employee: withCompat(employee)
       }
     });
   } catch (error) {
@@ -303,19 +346,23 @@ const changePassword = async (req, res) => {
       return res.status(400).json({ success: false, error: 'New password must be at least 6 characters long' });
     }
 
-    const user = await User.findById(req.user.userId);
+    const user = await prisma.user.findUnique({ where: { id: req.user.userId } });
     if (!user) {
       return res.status(404).json({ success: false, error: 'User not found' });
     }
 
-    const isMatch = await user.comparePassword(currentPassword);
+    const isMatch = await bcrypt.compare(currentPassword, user.password);
     if (!isMatch) {
       return res.status(400).json({ success: false, error: 'Current password is incorrect' });
     }
 
-    user.password = newPassword;
-    user.updatedAt = new Date();
-    await user.save();
+    const salt = await bcrypt.genSalt(10);
+    const hashedPassword = await bcrypt.hash(newPassword, salt);
+
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword }
+    });
 
     return res.status(200).json({
       success: true,
@@ -331,8 +378,8 @@ module.exports = {
   register,
   login,
   getCurrentUser,
+  logout,
   getProfile,
   updateProfile,
-  changePassword,
-  logout
+  changePassword
 };
