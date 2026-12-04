@@ -53,7 +53,7 @@ const SalesPortalDashboard = () => {
   const { isDark, toggleTheme } = useTheme();
 
   // Layout State
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth > 768 : true));
   const [activeTab, setActiveTab] = useState('kanban'); // 'kanban', 'table', 'demos', 'won', 'analytics'
   const [autoRefresh, setAutoRefresh] = useState(true);
 

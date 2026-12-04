@@ -33,6 +33,7 @@ import FaceRegistration from './pages/FaceRegistration'
 import SelfFaceEnrollment from './pages/SelfFaceEnrollment'
 import Unauthorized from './pages/Unauthorized'
 import AICopilotWidget from './components/AICopilot/AICopilotWidget'
+import './responsive.css'
 
 // Protected Route Component with Role-based Access
 const ProtectedRoute = ({ children, allowedRoles }) => {
