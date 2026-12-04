@@ -16,14 +16,14 @@ router.post('/audit-logs', authenticate, authorize('super_admin', 'hr_manager'),
 // Get All Audit Logs with Filters
 router.get('/audit-logs', authenticate, authorize('super_admin', 'hr_manager'), getAllAuditLogs);
 
-// Get Audit Log by ID
-router.get('/audit-logs/:id', authenticate, authorize('super_admin', 'hr_manager'), getAuditLogById);
+// Get Audit Statistics (must come before /:id)
+router.get('/audit-logs/statistics', authenticate, authorize('super_admin', 'hr_manager'), getAuditStatistics);
 
 // Get Audit Logs by Entity
 router.get('/audit-logs/entity/:entityType/:entityId', authenticate, authorize('super_admin', 'hr_manager'), getAuditLogsByEntity);
 
-// Get Audit Statistics
-router.get('/audit-logs/statistics', authenticate, authorize('super_admin', 'hr_manager'), getAuditStatistics);
+// Get Audit Log by ID
+router.get('/audit-logs/:id', authenticate, authorize('super_admin', 'hr_manager'), getAuditLogById);
 
 // Delete Audit Logs (cleanup)
 router.delete('/audit-logs', authenticate, authorize('super_admin'), deleteAuditLogs);
