@@ -57,11 +57,14 @@ app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 // Serve static files from uploads directory
 app.use('/uploads', express.static(path.join(__dirname, '../uploads')));
 
-// Serve Standalone Mobile Face Biometric Test Suite
-app.use('/face-test-assets', express.static(path.join(__dirname, '../../face-scan/templates')));
-app.get('/face-test', (req, res) => {
-  res.sendFile(path.join(__dirname, '../../face-scan/templates/test.html'));
-});
+// Serve Standalone Mobile Face Biometric Test Suite (only if face-scan folder exists)
+const faceTestDir = path.join(__dirname, '../../face-scan/templates');
+if (process.env.ENABLE_FACE_RECOGNITION === 'true' && fs.existsSync(faceTestDir)) {
+  app.use('/face-test-assets', express.static(faceTestDir));
+  app.get('/face-test', (req, res) => {
+    res.sendFile(path.join(faceTestDir, 'test.html'));
+  });
+}
 
 // Import routes
 const authRoutes = require('./routes/authRoutes');
