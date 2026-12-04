@@ -874,6 +874,13 @@ Note: Company Super Admin can now create the HR Manager account & setup company 
       {/* ===================================================================
           1. CLEAN EXECUTIVE SAAS SIDEBAR
           =================================================================== */}
+      {sidebarOpen && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside className={`admin-sidebar ${sidebarOpen ? 'expanded' : 'collapsed'}`}>
         
         {/* Sidebar Brand Header */}
@@ -976,6 +983,14 @@ Note: Company Super Admin can now create the HR Manager account & setup company 
         {/* Top Navbar */}
         <header className="admin-topbar">
           <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label="Toggle Menu"
+            >
+              <i className="fas fa-bars"></i>
+            </button>
             <div className="page-breadcrumb">
               <button onClick={() => setActiveTab('overview')} className="crumb-btn">
                 <i className="fas fa-home"></i> Platform Command

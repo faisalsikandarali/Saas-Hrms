@@ -280,6 +280,13 @@ const SalesPortalDashboard = () => {
       {/* ===================================================================
           1. EXECUTIVE SAAS SIDEBAR
           =================================================================== */}
+      {sidebarOpen && (
+        <div
+          className="mobile-sidebar-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
       <aside className={`admin-sidebar ${sidebarOpen ? 'expanded' : 'collapsed'}`}>
         
         {/* Sidebar Brand Header */}
@@ -382,6 +389,14 @@ const SalesPortalDashboard = () => {
         {/* Top Navbar */}
         <header className="admin-topbar">
           <div className="topbar-left">
+            <button
+              type="button"
+              className="mobile-menu-btn"
+              onClick={() => setSidebarOpen((prev) => !prev)}
+              aria-label="Toggle Menu"
+            >
+              <i className="fas fa-bars"></i>
+            </button>
             <div className="page-breadcrumb">
               <button onClick={() => { setActiveTab('kanban'); setSelectedStage('all'); }} className="crumb-btn">
                 <i className="fas fa-rocket"></i> Sales Command
