@@ -5,7 +5,8 @@ import { attendanceService } from '../services/attendanceService';
 import { employeeService } from '../services/employeeService';
 import { shiftService } from '../services/shiftService';
 import { pdfService } from '../services/pdfService';
-import FaceAttendanceSideDrawer from '../components/FaceAttendanceSideDrawer';
+// FaceAttendanceSideDrawer temporarily disabled; using manual check-in/check-out
+// import FaceAttendanceSideDrawer from '../components/FaceAttendanceSideDrawer';
 import './AttendanceManagement.css';
 
 const AttendanceManagement = () => {
@@ -205,19 +206,25 @@ const AttendanceManagement = () => {
   };
 
   const openModal = (type, record = null) => {
-    if ((type === 'checkin' || type === 'checkout') && user?.role === 'employee') {
-      setFaceAction(type === 'checkout' ? 'check_out' : 'check_in');
-      setShowFaceDrawer(true);
-      return;
-    }
     setModalType(type);
     setSelectedRecord(record);
     if (record) {
-      setFormData({
-        ...formData,
-        employee: record.employee?._id || record.employee,
-        shift: record.shift?._id || record.shift
-      });
+      setFormData((prev) => ({
+        ...prev,
+        employee: record.employee?._id || record.employee || '',
+        shift: record.shift?._id || record.shift || ''
+      }));
+    } else if (type === 'checkin' || type === 'checkout') {
+      const matchedEmp = employees.find(
+        (e) => e.userId === user?._id || e.user === user?._id || e.email === user?.email
+      );
+      setFormData((prev) => ({
+        ...prev,
+        employee: matchedEmp?._id || (user?.role === 'employee' ? user?.employeeId || '' : ''),
+        shift: shifts[0]?._id || '',
+        method: 'manual',
+        time: new Date().toTimeString().split(' ')[0].substring(0, 5)
+      }));
     }
     setShowModal(true);
   };
@@ -350,28 +357,22 @@ const AttendanceManagement = () => {
           <p>Track employee attendance and working hours</p>
         </div>
         <div className="header-actions">
-          <button 
-            className="btn-primary" 
-            onClick={() => {
-              setFaceAction('check_in');
-              setShowFaceDrawer(true);
-            }} 
-            title="Instant Contactless Real-Time Face Check-In"
+          <button
+            className="btn-primary"
+            onClick={() => openModal('checkin')}
+            title="Manual Check-In"
           >
-            <i className="fas fa-camera"></i>
-            <span>Face Check-In</span>
+            <i className="fas fa-sign-in-alt"></i>
+            <span>Check-In</span>
           </button>
-          <button 
-            className="btn-secondary" 
-            onClick={() => {
-              setFaceAction('check_out');
-              setShowFaceDrawer(true);
-            }} 
-            title="Instant Contactless Real-Time Face Check-Out"
+          <button
+            className="btn-secondary"
+            onClick={() => openModal('checkout')}
+            title="Manual Check-Out"
             style={{ background: '#ef4444', color: '#fff', borderColor: '#ef4444' }}
           >
-            <i className="fas fa-camera"></i>
-            <span>Face Check-Out</span>
+            <i className="fas fa-sign-out-alt"></i>
+            <span>Check-Out</span>
           </button>
           <button className="btn-secondary" onClick={handleDownloadAttendancePDF}>
             <i className="fas fa-file-pdf"></i>
@@ -697,16 +698,7 @@ const AttendanceManagement = () => {
         </div>
       )}
 
-      {/* Real-Time Biometric Face Attendance Side Drawer */}
-      <FaceAttendanceSideDrawer
-        isOpen={showFaceDrawer}
-        onClose={() => setShowFaceDrawer(false)}
-        targetEmployeeId={user?.role === 'employee' ? user?.employeeId : null}
-        targetEmployeeName={user?.role === 'employee' ? user?.name : null}
-        intendedAction={faceAction}
-        autoCloseOnSuccess={true}
-        onAttendanceLogged={fetchAttendanceRecords}
-      />
+      {/* Face Attendance Side Drawer temporarily disabled until future rollout */}
     </div>
   );
 };

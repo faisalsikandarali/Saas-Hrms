@@ -1,7 +1,11 @@
 import axios from 'axios'
 
-// Get the current hostname (supports localhost, local network IP, and tunnel domains)
+// Get the current hostname (supports localhost, local network IP, custom VITE_API_URL, and production domains)
 const getBaseUrl = (defaultPort) => {
+  if (import.meta.env.VITE_API_URL) {
+    return import.meta.env.VITE_API_URL.replace(/\/$/, '')
+  }
+
   const hostname = window.location.hostname
   const protocol = window.location.protocol
   const isIP = /^(\d{1,3}\.){3}\d{1,3}$/.test(hostname)

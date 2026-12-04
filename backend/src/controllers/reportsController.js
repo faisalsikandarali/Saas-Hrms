@@ -537,7 +537,8 @@ const getDashboardStatistics = async (req, res) => {
           id: true,
           action: true,
           module: true,
-          description: true,
+          operation: true,
+          entityName: true,
           createdAt: true,
           userName: true,
           entityType: true,
@@ -545,7 +546,7 @@ const getDashboardStatistics = async (req, res) => {
       });
       recentActivities = logs.map((l) => ({
         ...withCompat(l),
-        message: l.description,
+        message: `${l.action || ''} ${l.entityType || ''} ${l.entityName || ''}`.trim() || l.operation || 'Activity',
         timestamp: l.createdAt,
         status: 'success',
         severity: 'info',

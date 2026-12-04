@@ -1,3 +1,4 @@
+const fs = require('fs');
 const path = require('path');
 require('dotenv').config({ path: path.resolve(__dirname, '../.env') });
 const express = require('express');
@@ -64,15 +65,34 @@ app.use('/api/settings', settingsRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/ai', aiCopilotRoutes);
 app.use('/api/demo', demoRoutes);
-app.use('/api/face', faceRoutes);
+// Face Recognition Routes (feature-flagged; disabled by default until future rollout)
+if (process.env.ENABLE_FACE_RECOGNITION === 'true') {
+  app.use('/api/face', faceRoutes);
+} else {
+  app.use('/api/face', (req, res) => {
+    res.status(503).json({
+      success: false,
+      disabled: true,
+      message: 'Face recognition is temporarily disabled. Please use manual check-in/check-out.'
+    });
+  });
+}
 app.use('/api/subscription', subscriptionRoutes);
 app.use('/api/saas', saasRoutes);
 app.use('/api/company', companyAdminRoutes);
 app.use('/api/documents', documentRoutes);
 app.use('/api', auditLogRoutes);
 
-// Basic Test Route
-app.get('/', (req, res) => {
+// Serve Frontend Production Build (for Hostinger / single-server deployment)
+const frontendDistPath = path.join(__dirname, '../../frontend/dist');
+const hasFrontendBuild = fs.existsSync(path.join(frontendDistPath, 'index.html'));
+if (hasFrontendBuild) {
+  app.use(express.static(frontendDistPath));
+}
+
+// Basic Test Route (only when frontend dist is not present)
+app.get('/', (req, res, next) => {
+  if (hasFrontendBuild) return next();
   res.json({
     message: 'HRMS Backend Server is Running',
     status: 'active',
@@ -112,6 +132,14 @@ app.use((err, req, res, next) => {
     error: err.message,
     stack: process.env.NODE_ENV === 'development' ? err.stack : undefined
   });
+});
+
+// SPA fallback for frontend routes (must be before 404 handler)
+app.get('*', (req, res, next) => {
+  if (hasFrontendBuild && !req.path.startsWith('/api') && !req.path.startsWith('/uploads')) {
+    return res.sendFile(path.join(frontendDistPath, 'index.html'));
+  }
+  return next();
 });
 
 // 404 handler
