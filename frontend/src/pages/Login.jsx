@@ -237,35 +237,35 @@ const Login = () => {
                   <button 
                     type="button" 
                     style={{ background: '#EEF2FF', color: '#4F46E5', border: '1px solid #C7D2FE', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('super_admin@hrms.com'); setPassword('Password123!'); }}
+                    onClick={() => { setEmail('super_admin@hrms.com'); setPassword('Admin@123'); }}
                   >
                     👑 SaaS Admin
                   </button>
                   <button 
                     type="button" 
                     style={{ background: '#EFF6FF', color: '#2563EB', border: '1px solid #BFDBFE', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('sales@hrevia.com'); setPassword('Password123!'); }}
+                    onClick={() => { setEmail('sales@hrevia.com'); setPassword('Admin@123'); }}
                   >
                     🚀 Sales Desk
                   </button>
                   <button 
                     type="button" 
                     style={{ background: '#F5F3FF', color: '#7C3AED', border: '1px solid #DDD6FE', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('company_admin@hrms.com'); setPassword('Password123!'); }}
+                    onClick={() => { setEmail('company_admin@hrms.com'); setPassword('Admin@123'); }}
                   >
                     🏢 Company Admin
                   </button>
                   <button 
                     type="button" 
                     style={{ background: '#ECFDF5', color: '#059669', border: '1px solid #A7F3D0', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('hr_manager@hrms.com'); setPassword('Password123!'); }}
+                    onClick={() => { setEmail('hr_manager@hrms.com'); setPassword('Admin@123'); }}
                   >
                     👥 HR Manager
                   </button>
                   <button 
                     type="button" 
                     style={{ background: '#F1F5F9', color: '#475569', border: '1px solid #CBD5E1', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('employee@hrms.com'); setPassword('Password123!'); }}
+                    onClick={() => { setEmail('employee@hrms.com'); setPassword('Admin@123'); }}
                   >
                     👤 Employee
                   </button>
