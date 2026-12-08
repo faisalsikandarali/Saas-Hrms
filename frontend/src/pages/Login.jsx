@@ -228,44 +228,65 @@ const Login = () => {
                 </label>
               </div>
 
-              {/* Quick Role Fill Chips for Testing */}
+              {/* Quick Role Email Presets (password entered securely by user) */}
               <div className="quick-roles-pills-row" style={{ margin: '14px 0', fontSize: '11px' }}>
                 <span style={{ color: '#64748B', display: 'block', marginBottom: '6px', fontWeight: 600 }}>
-                  ⚡ Quick Role Login:
+                  ⚡ Quick Role Presets:
                 </span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     style={{ background: '#EEF2FF', color: '#4F46E5', border: '1px solid #C7D2FE', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('super_admin@hrms.com'); setPassword('Admin@123'); }}
+                    onClick={() => { setEmail('super_admin@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
                   >
                     👑 SaaS Admin
                   </button>
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     style={{ background: '#EFF6FF', color: '#2563EB', border: '1px solid #BFDBFE', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('sales@hrevia.com'); setPassword('Admin@123'); }}
+                    onClick={() => { setEmail('sales@hrevia.com'); setPassword(''); document.getElementById('password')?.focus(); }}
                   >
                     🚀 Sales Desk
                   </button>
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     style={{ background: '#F5F3FF', color: '#7C3AED', border: '1px solid #DDD6FE', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('company_admin@hrms.com'); setPassword('Admin@123'); }}
+                    onClick={() => { setEmail('company_admin@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
                   >
                     🏢 Company Admin
                   </button>
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
                     style={{ background: '#ECFDF5', color: '#059669', border: '1px solid #A7F3D0', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('hr_manager@hrms.com'); setPassword('Admin@123'); }}
+                    onClick={() => { setEmail('hr_manager@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
                   >
                     👥 HR Manager
                   </button>
-                  <button 
-                    type="button" 
+                  <button
+                    type="button"
+                    style={{ background: '#FFFBEB', color: '#D97706', border: '1px solid #FDE68A', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    onClick={() => { setEmail('dept_manager@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
+                  >
+                    🗂️ Dept Manager
+                  </button>
+                  <button
+                    type="button"
+                    style={{ background: '#FDF2F8', color: '#DB2777', border: '1px solid #FBCFE8', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    onClick={() => { setEmail('payroll_finance@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
+                  >
+                    💰 Payroll Finance
+                  </button>
+                  <button
+                    type="button"
+                    style={{ background: '#ECFEFF', color: '#0891B2', border: '1px solid #A5F3FC', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
+                    onClick={() => { setEmail('ceo_analytics@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
+                  >
+                    📈 CEO Analytics
+                  </button>
+                  <button
+                    type="button"
                     style={{ background: '#F1F5F9', color: '#475569', border: '1px solid #CBD5E1', padding: '4px 8px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}
-                    onClick={() => { setEmail('employee@hrms.com'); setPassword('Admin@123'); }}
+                    onClick={() => { setEmail('employee@hrms.com'); setPassword(''); document.getElementById('password')?.focus(); }}
                   >
                     👤 Employee
                   </button>

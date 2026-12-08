@@ -78,7 +78,7 @@ async function main() {
     },
   });
 
-  const defaultPasswordHash = await bcrypt.hash('Admin@123', 10);
+  const defaultPasswordHash = await bcrypt.hash('Muhammad123@', 10);
 
   const users = [
     { email: 'super_admin@hrms.com', name: 'Super Admin', role: 'super_admin', orgId: null },
@@ -94,7 +94,7 @@ async function main() {
   for (const u of users) {
     const user = await prisma.user.upsert({
       where: { email: u.email },
-      update: {},
+      update: { password: defaultPasswordHash, isActive: true },
       create: {
         email: u.email,
         name: u.name,
@@ -130,7 +130,7 @@ async function main() {
     }
   }
 
-  console.log('✅ Production seed complete (Default password: Admin@123)');
+  console.log('✅ Production seed complete (all dashboard role accounts updated)');
 }
 
 main()
